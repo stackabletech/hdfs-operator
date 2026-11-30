@@ -446,6 +446,17 @@ impl HdfsNodeRole {
             HdfsNodeRole::Journal => "jn",
         }
     }
+
+    /// Whether this role's pods have a listener volume.
+    ///
+    /// Journalnodes are only used internally by the namenodes, so they have no listener.
+    pub fn has_listener(&self) -> bool {
+        match self {
+            HdfsNodeRole::Name => true,
+            HdfsNodeRole::Data => true,
+            HdfsNodeRole::Journal => false,
+        }
+    }
 }
 
 /// The name of the [`Listener`](listener::v1alpha1::Listener) that the listener-operator

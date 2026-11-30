@@ -300,10 +300,10 @@ impl ContainerConfig {
                 .with_pod_scope()
                 .with_kerberos_service_name(role.kerberos_service_name())
                 .with_kerberos_service_name("HTTP");
-            if matches!(role, HdfsNodeRole::Name | HdfsNodeRole::Data) {
+            if role.has_listener() {
                 // Clients outside the pod network address namenodes and datanodes by their
                 // listener's addresses, so the keytab needs `HTTP/` principals for those too.
-                // Journalnodes have no listener volume.
+                // The secret-operator rejects this scope for pods without a listener volume.
                 kerberos_volume_source.with_listener_volume_scope(LISTENER_VOLUME_NAME.to_string());
             }
 
@@ -1102,8 +1102,7 @@ impl ContainerConfig {
                 );
             }
             ContainerConfig::Hdfs { role } => {
-                // JournalNode doesn't use listeners, since it's only used internally by the namenodes
-                if let HdfsNodeRole::Name | HdfsNodeRole::Data = role {
+                if role.has_listener() {
                     volume_mounts.push(
                         VolumeMountBuilder::new(&*LISTENER_VOLUME_NAME, LISTENER_VOLUME_DIR)
                             .build(),
