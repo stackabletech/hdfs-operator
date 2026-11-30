@@ -42,6 +42,7 @@ Contains the `dfs.namenode.*` properties for `rpc` and `http` addresses for the 
 
 === Kerberos
 In case Kerberos is enabled according to the xref:usage-guide/security.adoc[security documentation], the discovery ConfigMap also includes the information that clients must authenticate themselves using Kerberos.
+The namenode addresses it publishes (`dfs.namenode.rpc-address.*` and `dfs.namenode.https-address.*`) are the namenodes' listener addresses, and the namenodes accept Kerberos (SPNEGO) authentication on their HTTP endpoints via these addresses as well.
 
 Some Kerberos-related configuration settings require the environment variable `KERBEROS_REALM` to be set (e.g. using `export KERBEROS_REALM=$(grep -oP 'default_realm = \K.*' /stackable/kerberos/krb5.conf)`).
 If you want to use the discovery ConfigMap outside Stackable services, you need to provide this environment variable.
