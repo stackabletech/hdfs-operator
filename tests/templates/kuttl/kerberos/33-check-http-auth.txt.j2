@@ -34,6 +34,13 @@ spec:
                 echo "No namenode HTTPS addresses in the discovery ConfigMap"
                 exit 1
               fi
+              # The address clients outside the pod network use for the datanode, i.e. its
+              # listener's, substituted by the test step.
+              if [[ ! "$DATANODE_LISTENER_ADDRESS" =~ ^[^:]+:[0-9]+$ ]]; then
+                echo "No datanode listener address with an HTTPS port: '$DATANODE_LISTENER_ADDRESS'"
+                exit 1
+              fi
+              DATANODE_LISTENER=https://$DATANODE_LISTENER_ADDRESS
 
               failures=0
 
@@ -55,15 +62,15 @@ spec:
               for server in $NAMENODE_0 $NAMENODE_1; do
                 expect_status 401 "$server/webhdfs/v1/?op=GETFILESTATUS&user.name=nn"
               done
-              for server in $NAMENODE_0 $NAMENODE_1 $JOURNALNODE $DATANODE $DISCOVERED_NAMENODES; do
+              for server in $NAMENODE_0 $NAMENODE_1 $JOURNALNODE $DATANODE $DISCOVERED_NAMENODES $DATANODE_LISTENER; do
                 expect_status 401 "$server/jmx"
                 expect_status 401 "$server/conf"
                 expect_status 200 "$server/prom"
               done
 
-              echo "With credentials, SPNEGO authentication succeeds, also via the discovered addresses"
+              echo "With credentials, SPNEGO authentication succeeds, also via the listener addresses"
               kinit -kt /stackable/kerberos/keytab admin/check-http-auth.$NAMESPACE.svc.cluster.local
-              for server in $NAMENODE_0 $NAMENODE_1 $JOURNALNODE $DATANODE $DISCOVERED_NAMENODES; do
+              for server in $NAMENODE_0 $NAMENODE_1 $JOURNALNODE $DATANODE $DISCOVERED_NAMENODES $DATANODE_LISTENER; do
                 expect_status 200 --negotiate --user : "$server/jmx"
               done
               kdestroy

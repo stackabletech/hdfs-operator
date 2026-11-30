@@ -2,5 +2,11 @@
 apiVersion: kuttl.dev/v1beta1
 kind: TestStep
 commands:
-  # We need to replace $NAMESPACE (by KUTTL)
-  - script: envsubst '$NAMESPACE' < 33-check-http-auth.txt | kubectl apply -n $NAMESPACE -f -
+  # We need to replace $NAMESPACE (by KUTTL) and the datanode's listener address. The datanode
+  # registers that address with the namenodes, whose web UI links to it. Its Listener is named
+  # after the listener volume's PVC, `<pod>-listener`.
+  - script: |
+      DATANODE_LISTENER_ADDRESS=$(kubectl -n $NAMESPACE get listener hdfs-datanode-default-0-listener \
+        -o jsonpath='{.status.ingressAddresses[0].address}:{.status.ingressAddresses[0].ports.https}')
+      export DATANODE_LISTENER_ADDRESS
+      envsubst '$NAMESPACE $DATANODE_LISTENER_ADDRESS' < 33-check-http-auth.txt | kubectl apply -n $NAMESPACE -f -
