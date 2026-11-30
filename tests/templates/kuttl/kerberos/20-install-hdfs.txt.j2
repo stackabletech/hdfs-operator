@@ -36,6 +36,9 @@ spec:
         # environment-dependent: local kind loses the race far more often than CI.
         ipc.client.connect.max.retries.on.timeouts: "3"
     config:
+      # The discovery ConfigMap then publishes node addresses, so the access and HTTP
+      # authentication checks go through the addresses clients outside Kubernetes use.
+      listenerClass: external-unstable
       logging:
         enableVectorAgent: {{ lookup('env', 'VECTOR_AGGREGATOR') | length > 0 }}
         containers:
@@ -56,6 +59,7 @@ spec:
         # See the identical nameNodes override: wait-for-namenodes runs the same haadmin probe.
         ipc.client.connect.max.retries.on.timeouts: "3"
     config:
+      listenerClass: external-unstable
       requestedSecretLifetime: 2d
       logging:
         enableVectorAgent: {{ lookup('env', 'VECTOR_AGGREGATOR') | length > 0 }}

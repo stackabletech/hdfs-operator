@@ -493,6 +493,7 @@ pub(crate) fn role_group_selector(
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
     use stackable_operator::{k8s_openapi::api::core::v1::ConfigMap, kube::Resource};
 
     use super::build;
@@ -787,36 +788,6 @@ mod tests {
         }
     }
 
-    /// Hadoop's HTTP clients request a ticket for `HTTP/<host in URL>`, and daemons address each
-    /// other by pod FQDN, `<pod>.<StatefulSet serviceName>.<namespace>.svc.<cluster domain>`. Each
-    /// role group's `core-site.xml` must therefore name the Service its StatefulSet uses, or
-    /// SPNEGO between daemons fails.
-    #[test]
-    fn kerberos_http_principal_names_the_statefulset_service() {
-        let resources =
-            build(&kerberos_validated_cluster(), &cluster_info()).expect("build should succeed");
-        assert_eq!(resources.stateful_sets.len(), 3, "one StatefulSet per role");
-
-        for stateful_set in &resources.stateful_sets {
-            let name = stateful_set
-                .meta()
-                .name
-                .as_deref()
-                .expect("every StatefulSet should have a name");
-            let service_name = stateful_set
-                .spec
-                .as_ref()
-                .and_then(|spec| spec.service_name.as_deref())
-                .expect("every StatefulSet should set serviceName");
-            let core_site = role_group_core_site(&resources.config_maps, name);
-
-            let expected = format!(
-                "<value>HTTP/${{env.POD_NAME}}.{service_name}.default.svc.cluster.local@${{env.KERBEROS_REALM}}</value>"
-            );
-            assert!(core_site.contains(&expected), "{name}: {core_site}");
-        }
-    }
-
     /// The `core-site.xml` of the named role group `ConfigMap`.
     fn role_group_core_site<'a>(config_maps: &'a [ConfigMap], name: &str) -> &'a str {
         config_maps
@@ -828,52 +799,137 @@ mod tests {
             .expect("every role group's ConfigMap should contain core-site.xml")
     }
 
-    /// The pod FQDN principal `HTTP/<pod>.<service>…` only exists if the secret-operator creates
-    /// it, which takes the pod scope plus the `HTTP` service name on the keytab volume. Without
-    /// it, SPNEGO between daemons fails, e.g. a new standby namenode cannot bootstrap.
-    #[test]
-    fn kerberos_keytab_contains_the_pods_http_principal() {
+    /// The secret-operator creates a principal per Kerberos service name and scope address, and
+    /// the HTTP servers accept every `HTTP/` principal in the keytab. Daemons address each other
+    /// by pod FQDN (pod scope), clients outside the pod network by the listener's addresses, which
+    /// the discovery `ConfigMap` publishes (listener scope). Without these, SPNEGO fails, e.g. a
+    /// new standby namenode cannot bootstrap. Journalnodes have no listener, and the
+    /// secret-operator rejects a listener scope without a listener volume.
+    #[rstest]
+    #[case::namenode(
+        "hdfs-namenode-default",
+        "service=hdfs,pod,listener-volume=listener",
+        "nn,HTTP"
+    )]
+    #[case::datanode(
+        "hdfs-datanode-default",
+        "service=hdfs,pod,listener-volume=listener",
+        "dn,HTTP"
+    )]
+    #[case::journalnode("hdfs-journalnode-default", "service=hdfs,pod", "jn,HTTP")]
+    fn kerberos_keytab_provisions_the_http_principals(
+        #[case] stateful_set_name: &str,
+        #[case] expected_scope: &str,
+        #[case] expected_service_names: &str,
+    ) {
         let resources =
             build(&kerberos_validated_cluster(), &cluster_info()).expect("build should succeed");
-        assert_eq!(resources.stateful_sets.len(), 3, "one StatefulSet per role");
 
-        for stateful_set in &resources.stateful_sets {
-            let name = stateful_set
-                .meta()
-                .name
-                .as_deref()
-                .expect("every StatefulSet should have a name");
-            let annotations = stateful_set
-                .spec
-                .as_ref()
-                .and_then(|spec| spec.template.spec.as_ref())
-                .and_then(|pod_spec| pod_spec.volumes.as_ref())
-                .and_then(|volumes| {
-                    volumes
-                        .iter()
-                        .find(|volume| volume.name == KERBEROS_VOLUME_NAME.to_string())
-                })
-                .and_then(|volume| volume.ephemeral.as_ref())
-                .and_then(|ephemeral| ephemeral.volume_claim_template.as_ref())
-                .and_then(|template| template.metadata.as_ref())
-                .and_then(|metadata| metadata.annotations.as_ref())
-                .expect("every StatefulSet should have an annotated kerberos volume");
-            let list = |key: &str| -> Vec<&str> {
-                annotations
-                    .get(key)
-                    .map(|value| value.split(',').collect())
-                    .unwrap_or_default()
-            };
+        let annotations = resources
+            .stateful_sets
+            .iter()
+            .find(|stateful_set| stateful_set.meta().name.as_deref() == Some(stateful_set_name))
+            .and_then(|stateful_set| stateful_set.spec.as_ref())
+            .and_then(|spec| spec.template.spec.as_ref())
+            .and_then(|pod_spec| pod_spec.volumes.as_ref())
+            .and_then(|volumes| {
+                volumes
+                    .iter()
+                    .find(|volume| volume.name == KERBEROS_VOLUME_NAME.to_string())
+            })
+            .and_then(|volume| volume.ephemeral.as_ref())
+            .and_then(|ephemeral| ephemeral.volume_claim_template.as_ref())
+            .and_then(|template| template.metadata.as_ref())
+            .and_then(|metadata| metadata.annotations.as_ref())
+            .expect("the StatefulSet should have an annotated kerberos volume");
 
-            assert!(
-                list("secrets.stackable.tech/scope").contains(&"pod"),
-                "{name}: {annotations:?}"
-            );
-            assert!(
-                list("secrets.stackable.tech/kerberos.service.names").contains(&"HTTP"),
-                "{name}: {annotations:?}"
-            );
-        }
+        assert_eq!(
+            annotations
+                .get("secrets.stackable.tech/scope")
+                .map(String::as_str),
+            Some(expected_scope)
+        );
+        assert_eq!(
+            annotations
+                .get("secrets.stackable.tech/kerberos.service.names")
+                .map(String::as_str),
+            Some(expected_service_names)
+        );
+    }
+
+    /// The start script of the named container in the named StatefulSet, all args joined.
+    fn container_script(
+        stateful_sets: &[stackable_operator::k8s_openapi::api::apps::v1::StatefulSet],
+        stateful_set_name: &str,
+        container_name: &str,
+    ) -> String {
+        stateful_sets
+            .iter()
+            .find(|stateful_set| stateful_set.meta().name.as_deref() == Some(stateful_set_name))
+            .and_then(|stateful_set| stateful_set.spec.as_ref())
+            .and_then(|spec| spec.template.spec.as_ref())
+            .and_then(|pod_spec| {
+                pod_spec
+                    .containers
+                    .iter()
+                    .find(|container| container.name == container_name)
+            })
+            .and_then(|container| container.args.as_ref())
+            .map(|args| args.join("\n"))
+            .expect("the StatefulSet should have the container with args")
+    }
+
+    /// The HTTP servers read the keytab with Kerby, which cannot parse the keytab as the
+    /// secret-operator writes it, so each main container rewrites it with `ktutil` before
+    /// starting, and stops if that fails rather than letting the server fail later. `ktutil`
+    /// exits with 0 even when a command fails, so the script checks the written file instead.
+    #[rstest]
+    #[case::namenode("hdfs-namenode-default", "namenode")]
+    #[case::datanode("hdfs-datanode-default", "datanode")]
+    #[case::journalnode("hdfs-journalnode-default", "journalnode")]
+    fn main_container_rewrites_the_keytab_for_spnego(
+        #[case] stateful_set_name: &str,
+        #[case] container_name: &str,
+    ) {
+        let resources =
+            build(&kerberos_validated_cluster(), &cluster_info()).expect("build should succeed");
+
+        let script = container_script(&resources.stateful_sets, stateful_set_name, container_name);
+
+        assert!(
+            script.contains("wkt /stackable/config/spnego.keytab"),
+            "{script}"
+        );
+        assert!(
+            script.contains("[[ -s /stackable/config/spnego.keytab ]] ||"),
+            "{script}"
+        );
+    }
+
+    /// The ZKFC runs no HTTP server, so it has no use for the rewritten keytab.
+    #[test]
+    fn zkfc_does_not_rewrite_the_keytab() {
+        let resources =
+            build(&kerberos_validated_cluster(), &cluster_info()).expect("build should succeed");
+
+        let script = container_script(&resources.stateful_sets, "hdfs-namenode-default", "zkfc");
+
+        assert!(!script.contains("ktutil"), "{script}");
+    }
+
+    #[rstest]
+    #[case::namenode("hdfs-namenode-default", "namenode")]
+    #[case::datanode("hdfs-datanode-default", "datanode")]
+    #[case::journalnode("hdfs-journalnode-default", "journalnode")]
+    fn no_keytab_rewrite_without_kerberos(
+        #[case] stateful_set_name: &str,
+        #[case] container_name: &str,
+    ) {
+        let resources = build(&validated_cluster(), &cluster_info()).expect("build should succeed");
+
+        let script = container_script(&resources.stateful_sets, stateful_set_name, container_name);
+
+        assert!(!script.contains("ktutil"), "{script}");
     }
 
     /// Prometheus cannot do SPNEGO, so the path every metrics Service tells it to scrape must be
@@ -914,11 +970,12 @@ mod tests {
         assert_eq!(metrics_services, 3, "one metrics Service per role");
     }
 
-    /// The HTTP principal in `core-site.xml` contains `${env.POD_NAME}` and
+    /// The daemon principals and the `auth_to_local` rule in `core-site.xml` contain
     /// `${env.KERBEROS_REALM}`. Hadoop leaves an unset variable as literal text, so every
-    /// container that uses the keytab must provide both, or SPNEGO fails at runtime.
+    /// container that uses the keytab must export it, or Kerberos authentication and the
+    /// journalnode-to-namenode user mapping fail at runtime.
     #[test]
-    fn kerberos_containers_provide_the_principal_variables() {
+    fn kerberos_containers_provide_the_realm_variable() {
         let resources =
             build(&kerberos_validated_cluster(), &cluster_info()).expect("build should succeed");
         let kerberos_volume_name = KERBEROS_VOLUME_NAME.to_string();
@@ -953,21 +1010,12 @@ mod tests {
             );
 
             for container in kerberos_containers {
-                let sets_pod_name = container.env.iter().flatten().any(|env_var| {
-                    env_var.name == "POD_NAME"
-                        && env_var
-                            .value_from
-                            .as_ref()
-                            .and_then(|source| source.field_ref.as_ref())
-                            .is_some_and(|field_ref| field_ref.field_path == "metadata.name")
-                });
                 let exports_realm = container
                     .args
                     .iter()
                     .flatten()
                     .any(|arg| arg.contains("export KERBEROS_REALM="));
 
-                assert!(sets_pod_name, "{name}/{}: POD_NAME", container.name);
                 assert!(exports_realm, "{name}/{}: KERBEROS_REALM", container.name);
             }
         }

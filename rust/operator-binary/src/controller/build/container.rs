@@ -64,7 +64,7 @@ use crate::{
         build::{
             self,
             jvm::{self, construct_global_jvm_args, construct_role_specific_jvm_args},
-            kerberos::KERBEROS_CONTAINER_PATH,
+            kerberos::{KERBEROS_CONTAINER_PATH, SPNEGO_KEYTAB_PATH},
             properties::product_logging::{
                 MAX_FORMAT_NAMENODE_LOG_FILE_SIZE, MAX_FORMAT_ZOOKEEPER_LOG_FILE_SIZE,
                 MAX_HDFS_LOG_FILE_SIZE, MAX_WAIT_NAMENODES_LOG_FILE_SIZE, MAX_ZKFC_LOG_FILE_SIZE,
@@ -288,24 +288,33 @@ impl ContainerConfig {
                     .build(),
             );
 
+            let mut kerberos_volume_source = SecretOperatorVolumeSourceBuilder::new(
+                &authentication_config.kerberos.secret_class,
+                // We need both public (krb5.conf) and private (keytab) parts.
+                SecretClassVolumeProvisionParts::PublicPrivate,
+            );
+            kerberos_volume_source
+                .with_service_scope(cluster.name_any())
+                // Hadoop's HTTP clients request a ticket for `HTTP/<host in URL>`, and the
+                // URLs between daemons (`/imagetransfer`, `/getJournal`) use pod FQDNs.
+                .with_pod_scope()
+                .with_kerberos_service_name(role.kerberos_service_name())
+                .with_kerberos_service_name("HTTP");
+            if matches!(role, HdfsNodeRole::Name | HdfsNodeRole::Data) {
+                // Clients outside the pod network address namenodes and datanodes by their
+                // listener's addresses, so the keytab needs `HTTP/` principals for those too.
+                // Journalnodes have no listener volume.
+                kerberos_volume_source.with_listener_volume_scope(LISTENER_VOLUME_NAME.to_string());
+            }
+
             volumes.push(
                 VolumeBuilder::new(&*KERBEROS_VOLUME_NAME)
                     .ephemeral(
-                        SecretOperatorVolumeSourceBuilder::new(
-                            &authentication_config.kerberos.secret_class,
-                            // We need both public (krb5.conf) and private (keytab) parts.
-                            SecretClassVolumeProvisionParts::PublicPrivate,
-                        )
-                        .with_service_scope(cluster.name_any())
-                        // Hadoop's HTTP clients request a ticket for `HTTP/<host in URL>`, and the
-                        // URLs between daemons (`/imagetransfer`, `/getJournal`) use pod FQDNs.
-                        .with_pod_scope()
-                        .with_kerberos_service_name(role.kerberos_service_name())
-                        .with_kerberos_service_name("HTTP")
-                        .build()
-                        .context(BuildSecretVolumeSnafu {
-                            volume_name: &*KERBEROS_VOLUME_NAME,
-                        })?,
+                        kerberos_volume_source
+                            .build()
+                            .context(BuildSecretVolumeSnafu {
+                                volume_name: &*KERBEROS_VOLUME_NAME,
+                            })?,
                     )
                     .build(),
             );
@@ -570,6 +579,9 @@ impl ContainerConfig {
         match self {
             ContainerConfig::Hdfs { role } => {
                 args.push_str(&self.copy_log4j_properties_cmd(container_log_config));
+                if cluster.has_kerberos_enabled() {
+                    args.push_str(&Self::rewrite_spnego_keytab_command());
+                }
 
                 args.push_str(&formatdoc!(
                     r#"\
@@ -752,6 +764,21 @@ impl ContainerConfig {
     fn export_kerberos_real_env_var_command() -> String {
         format!(
             "export KERBEROS_REALM=$(grep -oP 'default_realm = \\K.*' {KERBEROS_CONTAINER_PATH}/krb5.conf)\n"
+        )
+    }
+
+    /// Command to write the copy of the keytab the HTTP servers read for SPNEGO. Hadoop reads it
+    /// with Kerby, which cannot parse the keytab as the secret-operator writes it, but parses
+    /// the same entries written by `ktutil`. `wkt` appends to an existing file, so any existing
+    /// file is removed first. `ktutil` exits with 0 even when a command fails, so success is
+    /// judged by the written file.
+    fn rewrite_spnego_keytab_command() -> String {
+        formatdoc!(
+            r#"
+            rm -f {SPNEGO_KEYTAB_PATH}
+            printf 'rkt {KERBEROS_CONTAINER_PATH}/keytab\nwkt {SPNEGO_KEYTAB_PATH}\nquit\n' | ktutil >/dev/null
+            [[ -s {SPNEGO_KEYTAB_PATH} ]] || {{ echo "Failed to rewrite {KERBEROS_CONTAINER_PATH}/keytab for SPNEGO"; exit 1; }}
+            "#
         )
     }
 

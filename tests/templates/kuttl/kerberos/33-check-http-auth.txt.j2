@@ -27,6 +27,13 @@ spec:
               NAMENODE_1=https://hdfs-namenode-default-1.hdfs-namenode-default.$NAMESPACE.svc.cluster.local:9871
               JOURNALNODE=https://hdfs-journalnode-default-0.hdfs-journalnode-default.$NAMESPACE.svc.cluster.local:8481
               DATANODE=https://hdfs-datanode-default-0.hdfs-datanode-default.$NAMESPACE.svc.cluster.local:9865
+              # The namenode addresses clients get from the discovery ConfigMap, i.e. the listeners'.
+              DISCOVERED_NAMENODES=$(grep -A1 '<name>dfs.namenode.https-address\.' /stackable/conf/hdfs/hdfs-site.xml \
+                | grep -oP '(?<=<value>)[^<]+' | sed 's|^|https://|')
+              if [ -z "$DISCOVERED_NAMENODES" ]; then
+                echo "No namenode HTTPS addresses in the discovery ConfigMap"
+                exit 1
+              fi
 
               failures=0
 
@@ -48,15 +55,15 @@ spec:
               for server in $NAMENODE_0 $NAMENODE_1; do
                 expect_status 401 "$server/webhdfs/v1/?op=GETFILESTATUS&user.name=nn"
               done
-              for server in $NAMENODE_0 $NAMENODE_1 $JOURNALNODE $DATANODE; do
+              for server in $NAMENODE_0 $NAMENODE_1 $JOURNALNODE $DATANODE $DISCOVERED_NAMENODES; do
                 expect_status 401 "$server/jmx"
                 expect_status 401 "$server/conf"
                 expect_status 200 "$server/prom"
               done
 
-              echo "With credentials, SPNEGO authentication succeeds"
+              echo "With credentials, SPNEGO authentication succeeds, also via the discovered addresses"
               kinit -kt /stackable/kerberos/keytab admin/check-http-auth.$NAMESPACE.svc.cluster.local
-              for server in $NAMENODE_0 $NAMENODE_1 $JOURNALNODE $DATANODE; do
+              for server in $NAMENODE_0 $NAMENODE_1 $JOURNALNODE $DATANODE $DISCOVERED_NAMENODES; do
                 expect_status 200 --negotiate --user : "$server/jmx"
               done
               kdestroy
@@ -69,7 +76,12 @@ spec:
           volumeMounts:
             - name: kerberos
               mountPath: /stackable/kerberos
+            - name: hdfs-discovery
+              mountPath: /stackable/conf/hdfs
       volumes:
+        - name: hdfs-discovery
+          configMap:
+            name: hdfs
         - name: kerberos
           ephemeral:
             volumeClaimTemplate:

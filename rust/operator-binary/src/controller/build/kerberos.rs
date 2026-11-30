@@ -6,6 +6,10 @@ use crate::controller::build::properties::{
 
 pub const KERBEROS_CONTAINER_PATH: &str = "/stackable/kerberos";
 
+/// The keytab the HTTP servers read for SPNEGO: the secret-operator's keytab, rewritten by
+/// `ktutil` when the container starts.
+pub const SPNEGO_KEYTAB_PATH: &str = "/stackable/config/spnego.keytab";
+
 /// Hadoop wire-encryption protection level requiring authentication, integrity and
 /// confidentiality. Used for both `dfs.data.transfer.protection` and `hadoop.rpc.protection`.
 const WIRE_ENCRYPTION_PRIVACY: &str = "privacy";
@@ -67,7 +71,6 @@ impl CoreSiteConfigBuilder {
         &mut self,
         kerberos: &KerberosConfig,
         cluster_info: &KubernetesClusterInfo,
-        role_group_service_name: &str,
     ) -> &mut Self {
         if kerberos.authentication_enabled {
             let principal_host_part = principal_host_part(
@@ -126,21 +129,13 @@ impl CoreSiteConfigBuilder {
                     "hadoop.http.authentication.simple.anonymous.allowed",
                     "false",
                 )
-                // SPNEGO principal for this pod's own FQDN. A single named principal is read
-                // through the JDK; `*` would make Hadoop parse the keytab with Kerby, which
-                // fails on the hole secret-operator leaves where it removes its dummy entry.
-                .add(
-                    "hadoop.http.authentication.kerberos.principal",
-                    format!(
-                        "HTTP/${{env.POD_NAME}}.{role_group_service_name}.{namespace}.svc.{cluster_domain}@${{env.KERBEROS_REALM}}",
-                        namespace = kerberos.cluster_namespace,
-                        cluster_domain = cluster_info.cluster_domain,
-                    ),
-                )
-                .add(
-                    "hadoop.http.authentication.kerberos.keytab",
-                    format!("{KERBEROS_CONTAINER_PATH}/keytab"),
-                )
+                // Accept every `HTTP/` principal in the keytab: daemons address each other by pod
+                // FQDN, clients outside the pod network by the listener's addresses. For `*`,
+                // Hadoop reads the keytab with Kerby, which cannot parse the keytab as the
+                // secret-operator writes it, so the servers read a copy rewritten by `ktutil`
+                // when the container starts.
+                .add("hadoop.http.authentication.kerberos.principal", "*")
+                .add("hadoop.http.authentication.kerberos.keytab", SPNEGO_KEYTAB_PATH)
                 // DataNodes build their HTTP server without `DFSUtil.getHttpServerTemplate`, so they
                 // only get an authentication filter if one is listed here. NameNodes and JournalNodes
                 // drop `AuthenticationFilterInitializer` from this list and install `AuthFilterInitializer`.
@@ -247,8 +242,7 @@ mod tests {
     use super::*;
     use crate::controller::build::properties::test_support::{cluster_info, hadoop_property_value};
 
-    /// Renders the core-site security config of the `hdfs` cluster in the `default` namespace
-    /// for a pod of the role group Service `hdfs-namenode-default`.
+    /// Renders the core-site security config of the `hdfs` cluster in the `default` namespace.
     fn render(authentication_enabled: bool) -> String {
         let kerberos = KerberosConfig {
             cluster_name: "hdfs",
@@ -258,7 +252,7 @@ mod tests {
             authorization_enabled: false,
         };
         CoreSiteConfigBuilder::new("hdfs".to_owned())
-            .security_config(&kerberos, &cluster_info(), "hdfs-namenode-default")
+            .security_config(&kerberos, &cluster_info())
             .build_as_xml()
     }
 
@@ -268,16 +262,14 @@ mod tests {
                 <value>{value}</value>"}
     }
 
-    /// Hadoop's HTTP clients request a ticket for `HTTP/<host in URL>`, and daemons address
-    /// each other by pod FQDN, so each pod must accept its own FQDN principal.
+    /// Hadoop's HTTP clients request a ticket for `HTTP/<host in URL>`. Daemons address each
+    /// other by pod FQDN, clients outside the pod network by the listener's addresses, so each
+    /// server must accept every `HTTP/` principal in its keytab.
     #[test]
-    fn http_principal_is_the_pods_fqdn() {
+    fn http_server_accepts_every_principal_in_the_keytab() {
         let xml = render(true);
 
-        let expected = property(
-            "hadoop.http.authentication.kerberos.principal",
-            "HTTP/${env.POD_NAME}.hdfs-namenode-default.default.svc.cluster.local@${env.KERBEROS_REALM}",
-        );
+        let expected = property("hadoop.http.authentication.kerberos.principal", "*");
         assert!(xml.contains(&expected), "{xml}");
     }
 
@@ -286,7 +278,7 @@ mod tests {
     #[case::no_anonymous_access("hadoop.http.authentication.simple.anonymous.allowed", "false")]
     #[case::keytab(
         "hadoop.http.authentication.kerberos.keytab",
-        "/stackable/kerberos/keytab"
+        "/stackable/config/spnego.keytab"
     )]
     #[case::datanode_filter(
         "hadoop.http.filter.initializers",
