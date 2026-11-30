@@ -130,16 +130,16 @@ This is however a potentially complex and error-prone process.
 We also tried mapping the principals from Kerberos 1:1 to the HDFS `shortUserName`, so the GroupMapper has access to the full `userName`.
 However, this did not work, as HDFS only allows "simple usernames", https://github.com/apache/hadoop/blob/8378ab9f92c72dc6164b62f7be71826fd750dba4/hadoop-common-project/hadoop-auth/src/main/java/org/apache/hadoop/security/authentication/util/KerberosName.java#L348[which are not allowed to contain a `/` or `@`].
 
-IMPORTANT: When Kerberos is enabled, the operator sets `hadoop.security.auth_to_local` on journalnodes to map the namenode principal to the journalnode user, e.g. `RULE:[2:$1/$2@$0](nn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/jn/` followed by `DEFAULT`.
-Journalnodes only hand out edits to requesters with their own user name, so namenodes need this mapping to fetch edits.
-A configOverride of `hadoop.security.auth_to_local` on journalnodes replaces the operator's value and must therefore include this rule, otherwise the namenodes cannot load their edits and fail to start.
-Namenodes and datanodes use the default mapping.
-
 Because of these issues we do not use a custom GroupMapper and only rely on the authorizer, which in turn receives a complete `UserGroupInformation` object, including the `shortUserName` and the precious full `userName`.
 This has the downside that the group memberships used in OPA for authorization are not known to HDFS.
 The implication is thus that you cannot add users to the `superuser` group, which is needed for certain administrative actions in HDFS.
 We have decided that this is an acceptable approach as normal operations are not affected.
 In case you really need users to be part of the `superusers` group, you can use a configOverride on `hadoop.user.group.static.mapping.overrides` for that.
+
+IMPORTANT: When Kerberos is enabled, the operator sets `hadoop.security.auth_to_local` on journalnodes to map the namenode principal to the journalnode user, e.g. `RULE:[2:$1/$2@$0](nn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/jn/` followed by `DEFAULT`.
+Journalnodes only hand out edits to requesters with their own user name, so namenodes need this mapping to fetch edits.
+A configOverride of `hadoop.security.auth_to_local` on journalnodes replaces the operator's value and must therefore include this rule, otherwise the namenodes cannot load their edits and fail to start.
+Namenodes and datanodes use the default mapping.
 
 [#fine-granular-rego-rules]
 === Fine-granular rego rules

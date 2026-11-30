@@ -127,7 +127,7 @@ impl CoreSiteConfigBuilder {
                     "dfs.namenode.kerberos.principal.pattern",
                     format!("nn/{principal_host_part}"),
                 )
-                // The following are required to secure WebHDFS
+                // Require SPNEGO on all HTTP endpoints of the daemons, not just WebHDFS.
                 .add("hadoop.http.authentication.type", "kerberos")
                 .add(
                     "hadoop.http.authentication.simple.anonymous.allowed",
