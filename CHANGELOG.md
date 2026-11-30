@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- BREAKING: With Kerberos enabled, journal nodes map the name node principal to their own user so
+  that name nodes can fetch edits. A `configOverrides` entry for `hadoop.security.auth_to_local` on
+  journal nodes replaces this mapping and must include it, otherwise name nodes cannot load their
+  edits and fail to start ([#867]).
+
+### Fixed
+
+- Kerberos-enabled clusters now enforce authentication on all HTTP endpoints of name, data and
+  journal nodes, except the Prometheus metrics endpoint `/prom`. SPNEGO works both via the pod
+  FQDNs and via the listener addresses published in the discovery ConfigMap ([#867]).
+
+[#867]: https://github.com/stackabletech/hdfs-operator/pull/867
+
 ## [26.11.0] - 2026-11-20
 
 ## [26.11.0-rc1] - 2026-11-19
