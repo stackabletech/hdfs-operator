@@ -36,7 +36,7 @@ pub fn build(
     core_site
         .fs_default_fs()
         .ha_zookeeper_quorum()
-        .security_config(&kerberos, cluster_info)
+        .security_config(&kerberos, cluster_info, role)
         .enable_prometheus_endpoint()
         // The default (4096) hasn't changed since 2009.
         // Increase to 128k to allow for faster transfers.

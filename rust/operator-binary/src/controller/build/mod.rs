@@ -970,10 +970,10 @@ mod tests {
         assert_eq!(metrics_services, 3, "one metrics Service per role");
     }
 
-    /// The daemon principals and the `auth_to_local` rule in `core-site.xml` contain
-    /// `${env.KERBEROS_REALM}`. Hadoop leaves an unset variable as literal text, so every
+    /// The daemon principals in `core-site.xml`, and on JournalNodes the `auth_to_local` rule,
+    /// contain `${env.KERBEROS_REALM}`. Hadoop leaves an unset variable as literal text, so every
     /// container that uses the keytab must export it, or Kerberos authentication and the
-    /// journalnode-to-namenode user mapping fail at runtime.
+    /// JournalNodes' mapping of the NameNode principal fail at runtime.
     #[test]
     fn kerberos_containers_provide_the_realm_variable() {
         let resources =
