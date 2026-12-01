@@ -6,10 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- BREAKING: With Kerberos enabled, journal nodes map the name node principal to their own user so
-  that name nodes can fetch edits. A `configOverrides` entry for `hadoop.security.auth_to_local` on
-  journal nodes replaces this mapping and must include it, otherwise name nodes cannot load their
-  edits and fail to start ([#867]).
+- BREAKING: With Kerberos enabled, the operator sets `hadoop.security.auth_to_local` on all roles
+  to map the principals of the HDFS daemons to `nn`, `dn` and `jn`. A `configOverrides` entry for
+  `hadoop.security.auth_to_local` replaces these rules and must include them ([#867]).
 
 ### Fixed
 

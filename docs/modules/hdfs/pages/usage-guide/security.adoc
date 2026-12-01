@@ -136,10 +136,11 @@ The implication is thus that you cannot add users to the `superuser` group, whic
 We have decided that this is an acceptable approach as normal operations are not affected.
 In case you really need users to be part of the `superusers` group, you can use a configOverride on `hadoop.user.group.static.mapping.overrides` for that.
 
-IMPORTANT: When Kerberos is enabled, the operator sets `hadoop.security.auth_to_local` on journalnodes to map the namenode principal to the journalnode user, e.g. `RULE:[2:$1/$2@$0](nn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/jn/` followed by `DEFAULT`.
-Journalnodes only hand out edits to requesters with their own user name, so namenodes need this mapping to fetch edits.
-A configOverride of `hadoop.security.auth_to_local` on journalnodes replaces the operator's value and must therefore include this rule, otherwise the namenodes cannot load their edits and fail to start.
-Namenodes and datanodes use the default mapping.
+IMPORTANT: When Kerberos is enabled, the operator sets `hadoop.security.auth_to_local` on namenodes, datanodes and journalnodes.
+The principals the HDFS daemons log in as map to the users `nn`, `dn` and `jn`, e.g. `RULE:[2:$1/$2@$0](nn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/nn/`; other principals with these service names are not accepted.
+On journalnodes, the namenode principal maps to `jn` instead, because journalnodes only hand out edits to requesters with their own user name.
+All other principals use the `DEFAULT` mapping.
+A configOverride of `hadoop.security.auth_to_local` replaces the operator's value and must therefore include these rules, otherwise the daemons cannot authenticate to each other.
 
 [#fine-granular-rego-rules]
 === Fine-granular rego rules

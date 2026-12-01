@@ -1,4 +1,5 @@
 use stackable_operator::utils::cluster_info::KubernetesClusterInfo;
+use strum::IntoEnumIterator;
 
 use crate::{
     controller::build::properties::{
@@ -153,26 +154,10 @@ impl CoreSiteConfigBuilder {
                 // Prometheus cannot do SPNEGO, so the metrics endpoint skips authentication.
                 .add("hadoop.http.authentication.kerberos.endpoint.whitelist", "/prom");
 
-            if role == HdfsNodeRole::Journal {
-                // NameNodes fetch edits from JournalNodes over SPNEGO, which yields the caller's
-                // short name. `GetJournalEditServlet.isValidRequestor` only accepts a short name
-                // equal to the JournalNode's own, so on JournalNodes the NameNode principal maps to
-                // `jn`. Other processes keep the default mapping, so the NameNode identity, the
-                // HDFS superuser, is never granted to another principal.
-                self.add(
-                    "hadoop.security.auth_to_local",
-                    format!(
-                        "RULE:[2:$1/$2@$0](nn/{host}@${{env.KERBEROS_REALM}})s/.*/jn/\nDEFAULT",
-                        host = format!(
-                            "{cluster}.{namespace}.svc.{cluster_domain}",
-                            cluster = kerberos.cluster_name,
-                            namespace = kerberos.cluster_namespace,
-                            cluster_domain = cluster_info.cluster_domain,
-                        )
-                        .replace('.', "\\."),
-                    ),
-                );
-            }
+            self.add(
+                "hadoop.security.auth_to_local",
+                auth_to_local_rules(kerberos, cluster_info, role),
+            );
 
             if !kerberos.authorization_enabled {
                 // In case *no* OPA authorizer is used, we got the following error message:
@@ -239,6 +224,56 @@ impl CoreSiteConfigBuilder {
 /// ```
 ///
 /// After we have switched to using the following principals everything worked without problems
+/// The `hadoop.security.auth_to_local` rules of the given role's daemons.
+///
+/// The secret-operator issues a principal with any service name to any pod that can use the
+/// SecretClass. With Hadoop's `DEFAULT` rule, every `nn/<host>` principal would map to `nn`, the
+/// HDFS superuser, and likewise for `dn` and `jn`. So only the principals the daemons log in as
+/// keep these short names. Any other principal with these service names is left unchanged, and
+/// Hadoop rejects the non-simple result, so it cannot authenticate. `DEFAULT` maps all other
+/// principals.
+///
+/// NameNodes fetch edits from JournalNodes over SPNEGO, and
+/// `GetJournalEditServlet.isValidRequestor` only accepts a short name equal to the JournalNode's
+/// own, so on JournalNodes the NameNode principal maps to `jn`.
+fn auth_to_local_rules(
+    kerberos: &KerberosConfig,
+    cluster_info: &KubernetesClusterInfo,
+    role: HdfsNodeRole,
+) -> String {
+    let host = format!(
+        "{cluster}.{namespace}.svc.{cluster_domain}",
+        cluster = kerberos.cluster_name,
+        namespace = kerberos.cluster_namespace,
+        cluster_domain = cluster_info.cluster_domain,
+    )
+    .replace('.', "\\.");
+
+    let daemon_principals = HdfsNodeRole::iter().map(|principal_role| {
+        let service_name = principal_role.kerberos_service_name();
+        let short_name = if role == HdfsNodeRole::Journal && principal_role == HdfsNodeRole::Name {
+            HdfsNodeRole::Journal.kerberos_service_name()
+        } else {
+            service_name
+        };
+        format!(
+            "RULE:[2:$1/$2@$0]({service_name}/{host}@${{env.KERBEROS_REALM}})s/.*/{short_name}/"
+        )
+    });
+    let other_principals = HdfsNodeRole::iter().map(|principal_role| {
+        format!(
+            "RULE:[2:$1/$2@$0]({service_name}/.*)",
+            service_name = principal_role.kerberos_service_name()
+        )
+    });
+
+    daemon_principals
+        .chain(other_principals)
+        .chain(["DEFAULT".to_owned()])
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn principal_host_part(
     cluster_name: &str,
     cluster_namespace: &str,
@@ -309,50 +344,61 @@ mod tests {
         assert!(xml.contains(&property(name, value)), "{xml}");
     }
 
+    /// The secret-operator issues a principal with any service name to any pod that can use the
+    /// SecretClass, so only the operator's own `nn`, `dn` and `jn` principals keep their short
+    /// names. Any other principal with these service names is left non-simple, which Hadoop
+    /// rejects, so it cannot authenticate as e.g. `nn`, the HDFS superuser. `DEFAULT` maps all
+    /// other principals as before.
+    ///
     /// `GetJournalEditServlet` only accepts a requester whose short name equals the
-    /// JournalNode's own. SPNEGO yields the NameNode's short name `nn`, so on JournalNodes the
-    /// NameNode principal maps to `jn`, while `DEFAULT` keeps every other principal's mapping.
-    /// The XML writer encodes the newline between the two rules as `&#xA;`.
-    #[test]
-    fn namenode_principal_maps_to_journalnode_user_on_journalnodes() {
-        let xml = render(true, HdfsNodeRole::Journal);
+    /// JournalNode's own, so on JournalNodes the NameNode principal maps to `jn`.
+    ///
+    /// The XML writer encodes the newlines between the rules as `&#xA;`.
+    #[rstest]
+    #[case::journalnode(
+        HdfsNodeRole::Journal,
+        r"RULE:[2:$1/$2@$0](jn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/jn/&#xA;RULE:[2:$1/$2@$0](nn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/jn/&#xA;RULE:[2:$1/$2@$0](dn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/dn/&#xA;RULE:[2:$1/$2@$0](jn/.*)&#xA;RULE:[2:$1/$2@$0](nn/.*)&#xA;RULE:[2:$1/$2@$0](dn/.*)&#xA;DEFAULT"
+    )]
+    #[case::namenode(
+        HdfsNodeRole::Name,
+        r"RULE:[2:$1/$2@$0](jn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/jn/&#xA;RULE:[2:$1/$2@$0](nn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/nn/&#xA;RULE:[2:$1/$2@$0](dn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/dn/&#xA;RULE:[2:$1/$2@$0](jn/.*)&#xA;RULE:[2:$1/$2@$0](nn/.*)&#xA;RULE:[2:$1/$2@$0](dn/.*)&#xA;DEFAULT"
+    )]
+    #[case::datanode(
+        HdfsNodeRole::Data,
+        r"RULE:[2:$1/$2@$0](jn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/jn/&#xA;RULE:[2:$1/$2@$0](nn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/nn/&#xA;RULE:[2:$1/$2@$0](dn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/dn/&#xA;RULE:[2:$1/$2@$0](jn/.*)&#xA;RULE:[2:$1/$2@$0](nn/.*)&#xA;RULE:[2:$1/$2@$0](dn/.*)&#xA;DEFAULT"
+    )]
+    fn only_operator_principals_map_to_hdfs_users(#[case] role: HdfsNodeRole, #[case] rules: &str) {
+        let xml = render(true, role);
 
-        let expected = property(
-            "hadoop.security.auth_to_local",
-            r"RULE:[2:$1/$2@$0](nn/hdfs\.default\.svc\.cluster\.local@${env.KERBEROS_REALM})s/.*/jn/&#xA;DEFAULT",
-        );
+        let expected = property("hadoop.security.auth_to_local", rules);
         assert!(xml.contains(&expected), "{xml}");
     }
 
-    /// Elsewhere the default mapping applies, so no principal takes on another role's identity,
-    /// least of all the NameNode's, which is the HDFS superuser.
+    /// The daemons log in as `dfs.<role>.kerberos.principal`, so each role's `auth_to_local`
+    /// rule must match exactly that principal, with every dot of the host escaped so that the
+    /// regular expression matches nothing else.
     #[rstest]
-    #[case::namenode(HdfsNodeRole::Name)]
-    #[case::datanode(HdfsNodeRole::Data)]
-    fn no_principal_mapping_outside_journalnodes(#[case] role: HdfsNodeRole) {
-        let xml = render(true, role);
-
-        assert!(
-            !xml.contains("<name>hadoop.security.auth_to_local</name>"),
-            "{xml}"
-        );
-    }
-
-    /// The NameNode logs in as `dfs.namenode.kerberos.principal`, so the `auth_to_local` rule
-    /// must match exactly that principal, with every dot of the host escaped so that the regular
-    /// expression matches nothing else.
-    #[test]
-    fn auth_to_local_rule_matches_the_namenode_principal() {
-        let xml = render(true, HdfsNodeRole::Journal);
-        let namenode_principal = hadoop_property_value(&xml, "dfs.namenode.kerberos.principal")
-            .expect("the NameNode principal should be set");
-        let rule_pattern = hadoop_property_value(&xml, "hadoop.security.auth_to_local")
-            .and_then(|rules| rules.strip_prefix("RULE:[2:$1/$2@$0]("))
-            .and_then(|rule| rule.split_once(")s/"))
+    #[case::journalnode("jn", "dfs.journalnode.kerberos.principal")]
+    #[case::namenode("nn", "dfs.namenode.kerberos.principal")]
+    #[case::datanode("dn", "dfs.datanode.kerberos.principal")]
+    fn auth_to_local_rule_matches_the_daemon_principal(
+        #[case] service_name: &str,
+        #[case] principal_property: &str,
+    ) {
+        let xml = render(true, HdfsNodeRole::Name);
+        let principal = hadoop_property_value(&xml, principal_property)
+            .expect("the daemon principal should be set");
+        let rules = hadoop_property_value(&xml, "hadoop.security.auth_to_local")
+            .expect("the auth_to_local rules should be set");
+        let rule_pattern = rules
+            .split("&#xA;")
+            .filter_map(|rule| rule.strip_prefix("RULE:[2:$1/$2@$0]("))
+            .filter_map(|rule| rule.split_once(")s/"))
             .map(|(pattern, _)| pattern)
-            .expect("the first auth_to_local rule should map a two-component principal");
+            .find(|pattern| pattern.starts_with(&format!("{service_name}/")))
+            .expect("a rule should map the daemon principal");
 
-        assert_eq!(rule_pattern.replace(r"\.", "."), namenode_principal);
+        assert_eq!(rule_pattern.replace(r"\.", "."), principal);
         let host_pattern = rule_pattern.replace("${env.KERBEROS_REALM}", "");
         assert!(
             !host_pattern.replace(r"\.", "").contains('.'),
