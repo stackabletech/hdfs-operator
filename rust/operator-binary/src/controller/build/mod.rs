@@ -896,14 +896,60 @@ mod tests {
 
         let script = container_script(&resources.stateful_sets, stateful_set_name, container_name);
 
+        assert!(script.contains("wkt /stackable/spnego/keytab"), "{script}");
         assert!(
-            script.contains("wkt /stackable/config/spnego.keytab"),
+            script.contains("[[ -s /stackable/spnego/keytab ]] ||"),
             "{script}"
         );
-        assert!(
-            script.contains("[[ -s /stackable/config/spnego.keytab ]] ||"),
-            "{script}"
-        );
+    }
+
+    /// The secret-operator provides the keytab on a tmpfs. The rewritten copy holds the same
+    /// keys, so it must stay in memory too rather than land in the container's filesystem on the
+    /// node's disk.
+    #[rstest]
+    #[case::namenode("hdfs-namenode-default", "namenode")]
+    #[case::datanode("hdfs-datanode-default", "datanode")]
+    #[case::journalnode("hdfs-journalnode-default", "journalnode")]
+    fn spnego_keytab_is_kept_in_memory(
+        #[case] role_group_name: &str,
+        #[case] container_name: &str,
+    ) {
+        let resources =
+            build(&kerberos_validated_cluster(), &cluster_info()).expect("build should succeed");
+        let keytab_path = hadoop_property_value(
+            role_group_core_site(&resources.config_maps, role_group_name),
+            "hadoop.http.authentication.kerberos.keytab",
+        )
+        .expect("the SPNEGO keytab should be configured");
+        let pod_spec = resources
+            .stateful_sets
+            .iter()
+            .find(|stateful_set| stateful_set.meta().name.as_deref() == Some(role_group_name))
+            .and_then(|stateful_set| stateful_set.spec.as_ref())
+            .and_then(|spec| spec.template.spec.as_ref())
+            .expect("the StatefulSet should have a pod spec");
+
+        let keytab_volume_name = pod_spec
+            .containers
+            .iter()
+            .find(|container| container.name == container_name)
+            .and_then(|container| container.volume_mounts.as_ref())
+            .and_then(|volume_mounts| {
+                volume_mounts.iter().find(|volume_mount| {
+                    keytab_path.starts_with(&format!("{}/", volume_mount.mount_path))
+                })
+            })
+            .map(|volume_mount| volume_mount.name.as_str())
+            .expect("the SPNEGO keytab should be on a volume mounted in the main container");
+        let medium = pod_spec
+            .volumes
+            .iter()
+            .flatten()
+            .find(|volume| volume.name == keytab_volume_name)
+            .and_then(|volume| volume.empty_dir.as_ref())
+            .and_then(|empty_dir| empty_dir.medium.as_deref());
+
+        assert_eq!(medium, Some("Memory"), "volume {keytab_volume_name}");
     }
 
     /// The ZKFC runs no HTTP server, so it has no use for the rewritten keytab.

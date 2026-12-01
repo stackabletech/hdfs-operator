@@ -34,7 +34,7 @@ use stackable_operator::{
             EmptyDirVolumeSource, EnvVar, EnvVarSource, ObjectFieldSelector, PersistentVolumeClaim,
             Probe, ResourceRequirements, TCPSocketAction, Volume, VolumeMount,
         },
-        apimachinery::pkg::util::intstr::IntOrString,
+        apimachinery::pkg::{api::resource::Quantity, util::intstr::IntOrString},
     },
     kube::{ResourceExt, core::ObjectMeta},
     kvp::Labels,
@@ -64,7 +64,7 @@ use crate::{
         build::{
             self,
             jvm::{self, construct_global_jvm_args, construct_role_specific_jvm_args},
-            kerberos::{KERBEROS_CONTAINER_PATH, SPNEGO_KEYTAB_PATH},
+            kerberos::{KERBEROS_CONTAINER_PATH, SPNEGO_KEYTAB_DIR, SPNEGO_KEYTAB_PATH},
             properties::product_logging::{
                 MAX_FORMAT_NAMENODE_LOG_FILE_SIZE, MAX_FORMAT_ZOOKEEPER_LOG_FILE_SIZE,
                 MAX_HDFS_LOG_FILE_SIZE, MAX_WAIT_NAMENODES_LOG_FILE_SIZE, MAX_ZKFC_LOG_FILE_SIZE,
@@ -91,6 +91,7 @@ pub(crate) const TLS_STORE_DIR: &str = "/stackable/tls";
 constant!(pub(crate) TLS_STORE_VOLUME_NAME: VolumeName = "tls");
 pub(crate) const TLS_STORE_PASSWORD: &str = "changeit";
 constant!(pub(crate) KERBEROS_VOLUME_NAME: VolumeName = "kerberos");
+constant!(SPNEGO_KEYTAB_VOLUME_NAME: VolumeName = "spnego-keytab");
 
 constant!(VECTOR_CONTAINER_NAME: ContainerName = "vector");
 // The main container of each role is named after the role (not after its logging key `hdfs`);
@@ -316,6 +317,15 @@ impl ContainerConfig {
                                 volume_name: &*KERBEROS_VOLUME_NAME,
                             })?,
                     )
+                    .build(),
+            );
+
+            // The secret-operator provides the keytab on a tmpfs, so the rewritten copy for SPNEGO
+            // is kept in memory as well instead of in the container's filesystem on disk. A keytab
+            // is a few kilobytes.
+            volumes.push(
+                VolumeBuilder::new(&*SPNEGO_KEYTAB_VOLUME_NAME)
+                    .with_empty_dir(Some("Memory"), Some(Quantity("1Mi".to_owned())))
                     .build(),
             );
         }
@@ -1102,6 +1112,12 @@ impl ContainerConfig {
                 );
             }
             ContainerConfig::Hdfs { role } => {
+                if cluster.has_kerberos_enabled() {
+                    volume_mounts.push(
+                        VolumeMountBuilder::new(&*SPNEGO_KEYTAB_VOLUME_NAME, SPNEGO_KEYTAB_DIR)
+                            .build(),
+                    );
+                }
                 if role.has_listener() {
                     volume_mounts.push(
                         VolumeMountBuilder::new(&*LISTENER_VOLUME_NAME, LISTENER_VOLUME_DIR)
@@ -1430,6 +1446,7 @@ mod tests {
         // Test that dereferencing the constants does not panic.
         let _ = *TLS_STORE_VOLUME_NAME;
         let _ = *KERBEROS_VOLUME_NAME;
+        let _ = *SPNEGO_KEYTAB_VOLUME_NAME;
         let _ = *VECTOR_CONTAINER_NAME;
         let _ = *NAMENODE_CONTAINER_NAME;
         let _ = *DATANODE_CONTAINER_NAME;

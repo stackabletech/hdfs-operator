@@ -9,9 +9,12 @@ use crate::{
 
 pub const KERBEROS_CONTAINER_PATH: &str = "/stackable/kerberos";
 
+/// The directory of [`SPNEGO_KEYTAB_PATH`], a memory-backed volume.
+pub const SPNEGO_KEYTAB_DIR: &str = "/stackable/spnego";
+
 /// The keytab the HTTP servers read for SPNEGO: the secret-operator's keytab, rewritten by
 /// `ktutil` when the container starts.
-pub const SPNEGO_KEYTAB_PATH: &str = "/stackable/config/spnego.keytab";
+pub const SPNEGO_KEYTAB_PATH: &str = "/stackable/spnego/keytab";
 
 /// Hadoop wire-encryption protection level requiring authentication, integrity and
 /// confidentiality. Used for both `dfs.data.transfer.protection` and `hadoop.rpc.protection`.
@@ -290,7 +293,7 @@ mod tests {
     #[case::no_anonymous_access("hadoop.http.authentication.simple.anonymous.allowed", "false")]
     #[case::keytab(
         "hadoop.http.authentication.kerberos.keytab",
-        "/stackable/config/spnego.keytab"
+        "/stackable/spnego/keytab"
     )]
     #[case::datanode_filter(
         "hadoop.http.filter.initializers",
