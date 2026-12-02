@@ -821,7 +821,7 @@ mod tests {
     fn kerberos_keytab_provisions_the_http_principals(
         #[case] stateful_set_name: &str,
         #[case] expected_scope: &str,
-        #[case] expected_service_names: &str,
+        #[case] expected_kerberos_service_names: &str,
     ) {
         let resources =
             build(&kerberos_validated_cluster(), &cluster_info()).expect("build should succeed");
@@ -854,7 +854,7 @@ mod tests {
             annotations
                 .get("secrets.stackable.tech/kerberos.service.names")
                 .map(String::as_str),
-            Some(expected_service_names)
+            Some(expected_kerberos_service_names)
         );
     }
 
