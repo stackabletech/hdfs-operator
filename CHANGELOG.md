@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Add the `config.containerdebug` field to roles and role groups ([#860]).
+
 ### Changed
 
 - BREAKING: With Kerberos enabled, the operator sets `hadoop.security.auth_to_local` on all roles
@@ -16,6 +20,7 @@ All notable changes to this project will be documented in this file.
   journal nodes, except the Prometheus metrics endpoint `/prom`. SPNEGO works both via the pod
   FQDNs and via the listener addresses published in the discovery ConfigMap ([#867]).
 
+[#860]: https://github.com/stackabletech/hdfs-operator/pull/860
 [#867]: https://github.com/stackabletech/hdfs-operator/pull/867
 
 ## [26.11.0] - 2026-11-20
