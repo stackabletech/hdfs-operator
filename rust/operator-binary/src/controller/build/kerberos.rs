@@ -1,3 +1,4 @@
+use const_format::concatcp;
 use stackable_operator::utils::cluster_info::KubernetesClusterInfo;
 use strum::IntoEnumIterator;
 
@@ -15,7 +16,7 @@ pub const SPNEGO_KEYTAB_DIR: &str = "/stackable/spnego";
 
 /// The keytab the HTTP servers read for SPNEGO: the secret-operator's keytab, rewritten by
 /// `ktutil` when the container starts.
-pub const SPNEGO_KEYTAB_PATH: &str = "/stackable/spnego/keytab";
+pub const SPNEGO_KEYTAB_PATH: &str = concatcp!(SPNEGO_KEYTAB_DIR, "/keytab");
 
 /// Hadoop wire-encryption protection level requiring authentication, integrity and
 /// confidentiality. Used for both `dfs.data.transfer.protection` and `hadoop.rpc.protection`.
