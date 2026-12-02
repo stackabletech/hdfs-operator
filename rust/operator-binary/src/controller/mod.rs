@@ -84,11 +84,11 @@ pub struct KubernetesResources<T> {
 /// The settings every role shares, validated.
 ///
 /// This is the merged [`CommonNodeConfig`](crate::crd::CommonNodeConfig) with its `containerdebug`
-/// config validated. Further validations can be implemented later.
+/// config validated.
 #[derive(Clone, Debug)]
 pub struct ValidatedCommonNodeConfig {
     pub affinity: StackableAffinity,
-    /// The role group's validated `containerdebug` config, which the main `hdfs` container starts
+    /// The role group's validated `containerdebug` config, which the main container starts
     /// `containerdebug` from.
     pub containerdebug: ValidatedContainerdebugConfig,
     pub graceful_shutdown_timeout: Option<Duration>,

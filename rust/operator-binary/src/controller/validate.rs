@@ -66,22 +66,15 @@ pub enum Error {
     #[snafu(display("invalid upgrade state"))]
     UpgradeState { source: UpgradeStateError },
 
-    #[snafu(display("invalid config for role {role} role group {role_group}", role = role.as_ref()))]
-    InvalidConfig {
-        source: ConfigError,
+    #[snafu(display(
+        "invalid containerdebug config for role {role} role group {role_group}",
+        role = role.as_ref()
+    ))]
+    InvalidContainerdebugConfig {
+        source: containerdebug::Error,
         role: HdfsNodeRole,
         role_group: String,
     },
-}
-
-/// Why a role group's merged config could not be turned into its validated config.
-///
-/// Carries no role or role group: the caller adds them (see [`Error::InvalidConfig`]), as only it
-/// knows which role group the config was merged for.
-#[derive(Snafu, Debug)]
-pub enum ConfigError {
-    #[snafu(display("invalid containerdebug config"))]
-    InvalidContainerdebugConfig { source: containerdebug::Error },
 }
 
 pub fn validate_cluster(
@@ -213,7 +206,7 @@ fn validate_role_group_configs<Fragment, Config>(
 ) -> Result<ValidatedRoleGroupConfigs<Config::Validated>, Error>
 where
     Fragment: Clone + Merge,
-    Config: FromFragment<Fragment = Fragment> + IntoValidated<Error = ConfigError>,
+    Config: FromFragment<Fragment = Fragment> + IntoValidated,
 {
     let Some(role) = role else {
         return Ok(BTreeMap::new());
@@ -232,21 +225,20 @@ where
             .context(ValidateRoleGroupConfigSnafu)?;
 
             // The overrides carry over unchanged.
-            let validated =
-                RoleGroupConfig {
-                    replicas: merged.replicas,
-                    config: merged.config.config.validate().with_context(|_| {
-                        InvalidConfigSnafu {
-                            role: hdfs_role,
-                            role_group: role_group_name.clone(),
-                        }
-                    })?,
-                    config_overrides: merged.config.config_overrides,
-                    env_overrides: merged.config.env_overrides.into(),
-                    cli_overrides: merged.config.cli_overrides,
-                    pod_overrides: merged.config.pod_overrides,
-                    product_specific_common_config: merged.config.product_specific_common_config,
-                };
+            let validated = RoleGroupConfig {
+                replicas: merged.replicas,
+                config: merged.config.config.validate().with_context(|_| {
+                    InvalidContainerdebugConfigSnafu {
+                        role: hdfs_role,
+                        role_group: role_group_name.clone(),
+                    }
+                })?,
+                config_overrides: merged.config.config_overrides,
+                env_overrides: merged.config.env_overrides.into(),
+                cli_overrides: merged.config.cli_overrides,
+                pod_overrides: merged.config.pod_overrides,
+                product_specific_common_config: merged.config.product_specific_common_config,
+            };
             let role_group_name = RoleGroupName::from_str(role_group_name).with_context(|_| {
                 ParseRoleGroupNameSnafu {
                     role_group: role_group_name.clone(),
@@ -261,21 +253,18 @@ where
 ///
 /// Every impl destructures the merged config without `..`, so a field added to the CRD struct
 /// fails to compile there instead of silently never reaching the build step.
-// FIXME: Use operator-rs `validation::Validate` and `impl TryFrom` for validation.
 trait IntoValidated {
     /// The validated config the build step gets to see.
     type Validated;
-    type Error;
 
     /// Consumes the merged config, as nothing needs it once it is validated.
-    fn validate(self) -> Result<Self::Validated, Self::Error>;
+    fn validate(self) -> Result<Self::Validated, containerdebug::Error>;
 }
 
 impl IntoValidated for NameNodeConfig {
-    type Error = ConfigError;
     type Validated = ValidatedNameNodeConfig;
 
-    fn validate(self) -> Result<Self::Validated, ConfigError> {
+    fn validate(self) -> Result<Self::Validated, containerdebug::Error> {
         let NameNodeConfig {
             resources,
             logging,
@@ -293,10 +282,9 @@ impl IntoValidated for NameNodeConfig {
 }
 
 impl IntoValidated for DataNodeConfig {
-    type Error = ConfigError;
     type Validated = ValidatedDataNodeConfig;
 
-    fn validate(self) -> Result<Self::Validated, ConfigError> {
+    fn validate(self) -> Result<Self::Validated, containerdebug::Error> {
         let DataNodeConfig {
             resources,
             logging,
@@ -314,10 +302,9 @@ impl IntoValidated for DataNodeConfig {
 }
 
 impl IntoValidated for JournalNodeConfig {
-    type Error = ConfigError;
     type Validated = ValidatedJournalNodeConfig;
 
-    fn validate(self) -> Result<Self::Validated, ConfigError> {
+    fn validate(self) -> Result<Self::Validated, containerdebug::Error> {
         let JournalNodeConfig {
             resources,
             logging,
@@ -338,10 +325,9 @@ impl IntoValidated for JournalNodeConfig {
 /// `containerdebug` collect in a tight loop. Rejecting it here, rather than in the build step,
 /// means the build step can only ever be handed a validated `containerdebug` config.
 impl IntoValidated for CommonNodeConfig {
-    type Error = ConfigError;
     type Validated = ValidatedCommonNodeConfig;
 
-    fn validate(self) -> Result<Self::Validated, ConfigError> {
+    fn validate(self) -> Result<Self::Validated, containerdebug::Error> {
         let CommonNodeConfig {
             affinity,
             containerdebug,
@@ -351,9 +337,7 @@ impl IntoValidated for CommonNodeConfig {
 
         Ok(ValidatedCommonNodeConfig {
             affinity,
-            containerdebug: containerdebug
-                .validate()
-                .context(InvalidContainerdebugConfigSnafu)?,
+            containerdebug: containerdebug.validate()?,
             graceful_shutdown_timeout,
             requested_secret_lifetime,
         })
@@ -467,8 +451,7 @@ spec:
         assert_eq!(
             chain,
             [
-                "invalid config for role journalnode role group default",
-                "invalid containerdebug config",
+                "invalid containerdebug config for role journalnode role group default",
                 "the containerdebug interval must not be zero",
             ]
         );
