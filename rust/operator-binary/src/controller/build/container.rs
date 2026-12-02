@@ -782,6 +782,7 @@ impl ContainerConfig {
     /// the same entries written by `ktutil`. `wkt` appends to an existing file, so any existing
     /// file is removed first. `ktutil` exits with 0 even when a command fails, so success is
     /// judged by the written file.
+    // TODO: This can be removed when https://github.com/stackabletech/secret-operator/issues/785 is resolved.
     fn rewrite_spnego_keytab_command() -> String {
         formatdoc!(
             r#"
