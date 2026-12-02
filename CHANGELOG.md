@@ -19,9 +19,17 @@ All notable changes to this project will be documented in this file.
 - Kerberos-enabled clusters now enforce authentication on all HTTP endpoints of name, data and
   journal nodes, except the Prometheus metrics endpoint `/prom`. SPNEGO works both via the pod
   FQDNs and via the listener addresses published in the discovery ConfigMap ([#867]).
+- The NameNode, DataNode and JournalNode containers now exit with the exit status of the HDFS
+  process instead of always `0` ([#869]).
+- An `HdfsCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
+  crashes the operator. Resolving the product image panicked when it truncated the version label
+  at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
+  stopped the reconciliation of every HDFS cluster until the object was deleted. The object
+  is now rejected with a reconciliation error ([#869]).
 
 [#860]: https://github.com/stackabletech/hdfs-operator/pull/860
 [#867]: https://github.com/stackabletech/hdfs-operator/pull/867
+[#869]: https://github.com/stackabletech/hdfs-operator/pull/869
 
 ## [26.11.0] - 2026-11-20
 

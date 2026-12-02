@@ -40,7 +40,7 @@ use stackable_operator::{
     kvp::Labels,
     product_logging::{
         self,
-        framework::{create_vector_shutdown_file_command, remove_vector_shutdown_file_command},
+        framework::manage_vector_shutdown_file_command,
         spec::{
             AutomaticContainerLogConfig, ConfigMapLogConfig, ContainerLogConfig,
             ContainerLogConfigChoice, CustomContainerLogConfig,
@@ -602,7 +602,7 @@ impl ContainerConfig {
                 args.push_str(&formatdoc!(
                     r#"\
                 {COMMON_BASH_TRAP_FUNCTIONS}
-                {remove_vector_shutdown_file_command}
+                {manage_vector_shutdown_file_command}
                 prepare_signal_handlers
                 mkdir --parents "${file_log_directory}" || true
                 {containerdebug_command}
@@ -614,7 +614,6 @@ impl ContainerConfig {
                 fi
                 {hadoop_home}/bin/hdfs {role} {upgrade_args} &
                 wait_for_termination $!
-                {create_vector_shutdown_file_command}
                 "#,
                     hadoop_home = Self::HADOOP_HOME,
                     role = role.as_ref(),
@@ -624,10 +623,8 @@ impl ContainerConfig {
                         .containerdebug
                         .background_command(STACKABLE_LOG_DIR)
                         .unwrap_or_default(),
-                    remove_vector_shutdown_file_command =
-                        remove_vector_shutdown_file_command(STACKABLE_LOG_DIR),
-                    create_vector_shutdown_file_command =
-                        create_vector_shutdown_file_command(STACKABLE_LOG_DIR),
+                    manage_vector_shutdown_file_command =
+                        manage_vector_shutdown_file_command(STACKABLE_LOG_DIR),
                 ));
             }
             ContainerConfig::Zkfc => {
