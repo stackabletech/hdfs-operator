@@ -326,10 +326,7 @@ mod tests {
     #[rstest]
     #[case::kerberos_type("hadoop.http.authentication.type", "kerberos")]
     #[case::no_anonymous_access("hadoop.http.authentication.simple.anonymous.allowed", "false")]
-    #[case::keytab(
-        "hadoop.http.authentication.kerberos.keytab",
-        SPNEGO_KEYTAB_PATH
-    )]
+    #[case::keytab("hadoop.http.authentication.kerberos.keytab", SPNEGO_KEYTAB_PATH)]
     #[case::datanode_filter(
         "hadoop.http.filter.initializers",
         "org.apache.hadoop.http.lib.StaticUserWebFilter,org.apache.hadoop.security.AuthenticationFilterInitializer"
