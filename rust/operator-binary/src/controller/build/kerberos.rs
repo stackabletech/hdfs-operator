@@ -328,7 +328,7 @@ mod tests {
     #[case::no_anonymous_access("hadoop.http.authentication.simple.anonymous.allowed", "false")]
     #[case::keytab(
         "hadoop.http.authentication.kerberos.keytab",
-        "/stackable/spnego/keytab"
+        SPNEGO_KEYTAB_PATH
     )]
     #[case::datanode_filter(
         "hadoop.http.filter.initializers",

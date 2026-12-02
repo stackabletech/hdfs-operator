@@ -896,9 +896,9 @@ mod tests {
 
         let script = container_script(&resources.stateful_sets, stateful_set_name, container_name);
 
-        assert!(script.contains("wkt /stackable/spnego/keytab"), "{script}");
+        assert!(script.contains("wkt {SPNEGO_KEYTAB_PATH}"), "{script}");
         assert!(
-            script.contains("[[ -s /stackable/spnego/keytab ]] ||"),
+            script.contains("[[ -s {SPNEGO_KEYTAB_PATH} ]] ||"),
             "{script}"
         );
     }
@@ -936,7 +936,7 @@ mod tests {
             .and_then(|container| container.volume_mounts.as_ref())
             .and_then(|volume_mounts| {
                 volume_mounts.iter().find(|volume_mount| {
-                    keytab_path.starts_with(&format!("{}/", volume_mount.mount_path))
+                    keytab_path.starts_with(&format!("{mount_path}/", mount_path = volume_mount.mount_path))
                 })
             })
             .map(|volume_mount| volume_mount.name.as_str())
@@ -1062,7 +1062,7 @@ mod tests {
                     .flatten()
                     .any(|arg| arg.contains("export KERBEROS_REALM="));
 
-                assert!(exports_realm, "{name}/{}: KERBEROS_REALM", container.name);
+                assert!(exports_realm, "{name}/{container_name}: KERBEROS_REALM", container_name = container.name);
             }
         }
     }
