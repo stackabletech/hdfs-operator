@@ -18,8 +18,11 @@ This endpoint, in the case of the Namenode service, is reachable via the the `me
 http://<hdfs-stacklet>-namenode-<rolegroup-name>-metrics:9870/prom
 ----
 
-== Authentication when using TLS
+== Authentication when using Kerberos
 
-HDFS exposes metrics through the same port as their web UI. Hence, when configuring HDFS with TLS the metrics are also secured by TLS,
-and the clients scraping the metrics endpoint need to authenticate against it. This could for example be accomplished by utilizing mTLS
-between Kubernetes Pods with the xref:home:secret-operator:index.adoc[Secret Operator].
+HDFS exposes the `/prom` endpoint through the same port as its web UI.
+When Kerberos is enabled, this port uses TLS, so the clients scraping the metrics need to trust the certificates issued by the `tlsSecretClass`, for example with the xref:home:secret-operator:index.adoc[Secret Operator].
+
+The `/prom` endpoint is exempt from Kerberos (SPNEGO) authentication, so Prometheus can scrape it without a Kerberos ticket.
+All other HTTP endpoints on that port, including Hadoop's own `/jmx` endpoint, require SPNEGO authentication, see xref:usage-guide/security.adoc[].
+The deprecated JMX exporter metrics are served on a separate port and are not affected.

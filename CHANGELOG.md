@@ -8,7 +8,20 @@ All notable changes to this project will be documented in this file.
 
 - Add the `config.containerdebug` field to roles and role groups ([#860]).
 
+### Changed
+
+- BREAKING: With Kerberos enabled, the operator sets `hadoop.security.auth_to_local` on all roles
+  to map the principals of the HDFS daemons to `nn`, `dn` and `jn`. A `configOverrides` entry for
+  `hadoop.security.auth_to_local` replaces these rules and must include them ([#867]).
+
+### Fixed
+
+- Kerberos-enabled clusters now enforce authentication on all HTTP endpoints of name, data and
+  journal nodes, except the Prometheus metrics endpoint `/prom`. SPNEGO works both via the pod
+  FQDNs and via the listener addresses published in the discovery ConfigMap ([#867]).
+
 [#860]: https://github.com/stackabletech/hdfs-operator/pull/860
+[#867]: https://github.com/stackabletech/hdfs-operator/pull/867
 
 ## [26.11.0] - 2026-11-20
 
