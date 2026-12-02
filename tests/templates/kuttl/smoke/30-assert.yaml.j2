@@ -320,7 +320,7 @@ spec:
           rm -f /stackable/log/_vector/shutdown
           prepare_signal_handlers
           mkdir --parents "$FILE_LOG_DIRECTORY" || true
-          containerdebug --output=/stackable/log/containerdebug-state.json --loop &
+          containerdebug --output=/stackable/log/containerdebug-state.json --loop=30m &
           if [[ -d /stackable/listener ]]; then
               export POD_ADDRESS=$(cat /stackable/listener/default-address/address)
               for i in /stackable/listener/default-address/ports/*; do
@@ -903,7 +903,7 @@ spec:
           rm -f /stackable/log/_vector/shutdown
           prepare_signal_handlers
           mkdir --parents "$FILE_LOG_DIRECTORY" || true
-          containerdebug --output=/stackable/log/containerdebug-state.json --loop &
+          containerdebug --output=/stackable/log/containerdebug-state.json --loop=30m &
           if [[ -d /stackable/listener ]]; then
               export POD_ADDRESS=$(cat /stackable/listener/default-address/address)
               for i in /stackable/listener/default-address/ports/*; do
@@ -1300,7 +1300,7 @@ spec:
           rm -f /stackable/log/_vector/shutdown
           prepare_signal_handlers
           mkdir --parents "$FILE_LOG_DIRECTORY" || true
-          containerdebug --output=/stackable/log/containerdebug-state.json --loop &
+          containerdebug --output=/stackable/log/containerdebug-state.json --loop=30m &
           if [[ -d /stackable/listener ]]; then
               export POD_ADDRESS=$(cat /stackable/listener/default-address/address)
               for i in /stackable/listener/default-address/ports/*; do
