@@ -13,7 +13,9 @@ All notable changes to this project will be documented in this file.
 - BREAKING: With Kerberos enabled, the operator sets `hadoop.security.auth_to_local` on all roles
   to map the principals of the HDFS daemons to `nn`, `dn` and `jn`. A `configOverrides` entry for
   `hadoop.security.auth_to_local` replaces these rules and must include them ([#867]).
-- Bump `stackable-operator` to 0.123.0 ([#869]).
+- Bump `stackable-operator` to 0.124.0 ([#869]).
+- All containers the operator creates now set `allowPrivilegeEscalation: false` and drop all
+  capabilities, so product Pods meet the `restricted` Pod Security Standard ([#869]).
 
 ### Fixed
 
