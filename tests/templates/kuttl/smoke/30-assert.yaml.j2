@@ -291,16 +291,18 @@ spec:
           prepare_signal_handlers()
           {
               unset term_child_pid
-              unset term_kill_needed
               trap 'handle_term_signal' TERM
+              if [[ -v stackable_sigterm_received ]]; then
+                  exit 143
+              fi
           }
 
           handle_term_signal()
           {
-              if [ "${term_child_pid}" ]; then
+              if [ -n "${term_child_pid:-}" ]; then
                   kill -TERM "${term_child_pid}" 2>/dev/null
               else
-                  term_kill_needed="yes"
+                  exit 143
               fi
           }
 
@@ -308,16 +310,44 @@ spec:
           {
               set +e
               term_child_pid=$1
-              if [[ -v term_kill_needed ]]; then
-                  kill -TERM "${term_child_pid}" 2>/dev/null
-              fi
               wait ${term_child_pid} 2>/dev/null
+              term_child_status=$?
+              while [ "${term_child_status}" -gt 128 ] && kill -0 "${term_child_pid}" 2>/dev/null; do
+                  wait ${term_child_pid} 2>/dev/null
+                  term_child_status=$?
+              done
               trap - TERM
-              wait ${term_child_pid} 2>/dev/null
+              if [ "${term_child_status}" -gt 128 ]; then
+                  wait ${term_child_pid} 2>/dev/null
+                  term_child_final_status=$?
+                  if [ "${term_child_final_status}" -ne 127 ]; then
+                      term_child_status=${term_child_final_status}
+                  fi
+              fi
               set -e
+              return ${term_child_status}
           }
 
-          rm -f /stackable/log/_vector/shutdown
+          {
+          stackable_run_exit_hooks() {
+              if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+                  stackable_wait_for_tee
+              fi
+              if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+                  stackable_create_vector_shutdown_file
+              fi
+          }
+          stackable_create_vector_shutdown_file() {
+              mkdir -p /stackable/log/_vector && touch /stackable/log/_vector/shutdown
+          }
+          stackable_record_sigterm() {
+              stackable_sigterm_received=1
+          }
+          [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
+          rm -f /stackable/log/_vector/shutdown &&
+              stackable_vector_shutdown_shell=$BASHPID &&
+              trap stackable_run_exit_hooks EXIT
+          }
           prepare_signal_handlers
           mkdir --parents "$FILE_LOG_DIRECTORY" || true
           containerdebug --output=/stackable/log/containerdebug-state.json --loop=30m &
@@ -329,7 +359,6 @@ spec:
           fi
           /stackable/hadoop/bin/hdfs namenode  &
           wait_for_termination $!
-          mkdir -p /stackable/log/_vector && touch /stackable/log/_vector/shutdown
         command:
         - /bin/bash
         - -x
@@ -535,7 +564,35 @@ spec:
 
           start_capture() {
               # We redirect 1 and 2 to the background tee processes
-              mkdir --parents /stackable/log/format-namenodes && exec > >(tee /stackable/log/format-namenodes/container.stdout.log) 2> >(tee /stackable/log/format-namenodes/container.stderr.log >&2)
+              {
+          stackable_run_exit_hooks() {
+              if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+                  stackable_wait_for_tee
+              fi
+              if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+                  stackable_create_vector_shutdown_file
+              fi
+          }
+          stackable_wait_for_tee() {
+              exec > /dev/null 2>&1
+              set +e
+              { sleep 5; kill "${stackable_tee_pids[@]}"; } &
+              wait "${stackable_tee_pids[@]}"
+              kill $!
+          }
+          declare -gA stackable_tee_pids
+          stackable_record_sigterm() {
+              stackable_sigterm_received=1
+          }
+          [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
+          mkdir --parents /stackable/log/format-namenodes &&
+              exec > >(tee /stackable/log/format-namenodes/container.stdout.log) &&
+              stackable_tee_pids[/stackable/log/format-namenodes/container.stdout.log]=$! &&
+              exec 2> >(tee /stackable/log/format-namenodes/container.stderr.log >&2) &&
+              stackable_tee_pids[/stackable/log/format-namenodes/container.stderr.log]=$! &&
+              stackable_wait_for_tee_shell=$BASHPID &&
+              trap stackable_run_exit_hooks EXIT
+          }
           }
 
           stop_capture() {
@@ -652,7 +709,35 @@ spec:
 
           start_capture() {
               # We redirect 1 and 2 to the background tee processes
-              mkdir --parents /stackable/log/format-zookeeper && exec > >(tee /stackable/log/format-zookeeper/container.stdout.log) 2> >(tee /stackable/log/format-zookeeper/container.stderr.log >&2)
+              {
+          stackable_run_exit_hooks() {
+              if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+                  stackable_wait_for_tee
+              fi
+              if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+                  stackable_create_vector_shutdown_file
+              fi
+          }
+          stackable_wait_for_tee() {
+              exec > /dev/null 2>&1
+              set +e
+              { sleep 5; kill "${stackable_tee_pids[@]}"; } &
+              wait "${stackable_tee_pids[@]}"
+              kill $!
+          }
+          declare -gA stackable_tee_pids
+          stackable_record_sigterm() {
+              stackable_sigterm_received=1
+          }
+          [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
+          mkdir --parents /stackable/log/format-zookeeper &&
+              exec > >(tee /stackable/log/format-zookeeper/container.stdout.log) &&
+              stackable_tee_pids[/stackable/log/format-zookeeper/container.stdout.log]=$! &&
+              exec 2> >(tee /stackable/log/format-zookeeper/container.stderr.log >&2) &&
+              stackable_tee_pids[/stackable/log/format-zookeeper/container.stderr.log]=$! &&
+              stackable_wait_for_tee_shell=$BASHPID &&
+              trap stackable_run_exit_hooks EXIT
+          }
           }
 
           stop_capture() {
@@ -874,16 +959,18 @@ spec:
           prepare_signal_handlers()
           {
               unset term_child_pid
-              unset term_kill_needed
               trap 'handle_term_signal' TERM
+              if [[ -v stackable_sigterm_received ]]; then
+                  exit 143
+              fi
           }
 
           handle_term_signal()
           {
-              if [ "${term_child_pid}" ]; then
+              if [ -n "${term_child_pid:-}" ]; then
                   kill -TERM "${term_child_pid}" 2>/dev/null
               else
-                  term_kill_needed="yes"
+                  exit 143
               fi
           }
 
@@ -891,16 +978,44 @@ spec:
           {
               set +e
               term_child_pid=$1
-              if [[ -v term_kill_needed ]]; then
-                  kill -TERM "${term_child_pid}" 2>/dev/null
-              fi
               wait ${term_child_pid} 2>/dev/null
+              term_child_status=$?
+              while [ "${term_child_status}" -gt 128 ] && kill -0 "${term_child_pid}" 2>/dev/null; do
+                  wait ${term_child_pid} 2>/dev/null
+                  term_child_status=$?
+              done
               trap - TERM
-              wait ${term_child_pid} 2>/dev/null
+              if [ "${term_child_status}" -gt 128 ]; then
+                  wait ${term_child_pid} 2>/dev/null
+                  term_child_final_status=$?
+                  if [ "${term_child_final_status}" -ne 127 ]; then
+                      term_child_status=${term_child_final_status}
+                  fi
+              fi
               set -e
+              return ${term_child_status}
           }
 
-          rm -f /stackable/log/_vector/shutdown
+          {
+          stackable_run_exit_hooks() {
+              if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+                  stackable_wait_for_tee
+              fi
+              if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+                  stackable_create_vector_shutdown_file
+              fi
+          }
+          stackable_create_vector_shutdown_file() {
+              mkdir -p /stackable/log/_vector && touch /stackable/log/_vector/shutdown
+          }
+          stackable_record_sigterm() {
+              stackable_sigterm_received=1
+          }
+          [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
+          rm -f /stackable/log/_vector/shutdown &&
+              stackable_vector_shutdown_shell=$BASHPID &&
+              trap stackable_run_exit_hooks EXIT
+          }
           prepare_signal_handlers
           mkdir --parents "$FILE_LOG_DIRECTORY" || true
           containerdebug --output=/stackable/log/containerdebug-state.json --loop=30m &
@@ -912,7 +1027,6 @@ spec:
           fi
           /stackable/hadoop/bin/hdfs datanode  &
           wait_for_termination $!
-          mkdir -p /stackable/log/_vector && touch /stackable/log/_vector/shutdown
         command:
         - /bin/bash
         - -x
@@ -1021,7 +1135,35 @@ spec:
 
           start_capture() {
               # We redirect 1 and 2 to the background tee processes
-              mkdir --parents /stackable/log/wait-for-namenodes && exec > >(tee /stackable/log/wait-for-namenodes/container.stdout.log) 2> >(tee /stackable/log/wait-for-namenodes/container.stderr.log >&2)
+              {
+          stackable_run_exit_hooks() {
+              if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+                  stackable_wait_for_tee
+              fi
+              if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+                  stackable_create_vector_shutdown_file
+              fi
+          }
+          stackable_wait_for_tee() {
+              exec > /dev/null 2>&1
+              set +e
+              { sleep 5; kill "${stackable_tee_pids[@]}"; } &
+              wait "${stackable_tee_pids[@]}"
+              kill $!
+          }
+          declare -gA stackable_tee_pids
+          stackable_record_sigterm() {
+              stackable_sigterm_received=1
+          }
+          [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
+          mkdir --parents /stackable/log/wait-for-namenodes &&
+              exec > >(tee /stackable/log/wait-for-namenodes/container.stdout.log) &&
+              stackable_tee_pids[/stackable/log/wait-for-namenodes/container.stdout.log]=$! &&
+              exec 2> >(tee /stackable/log/wait-for-namenodes/container.stderr.log >&2) &&
+              stackable_tee_pids[/stackable/log/wait-for-namenodes/container.stderr.log]=$! &&
+              stackable_wait_for_tee_shell=$BASHPID &&
+              trap stackable_run_exit_hooks EXIT
+          }
           }
 
           stop_capture() {
@@ -1271,16 +1413,18 @@ spec:
           prepare_signal_handlers()
           {
               unset term_child_pid
-              unset term_kill_needed
               trap 'handle_term_signal' TERM
+              if [[ -v stackable_sigterm_received ]]; then
+                  exit 143
+              fi
           }
 
           handle_term_signal()
           {
-              if [ "${term_child_pid}" ]; then
+              if [ -n "${term_child_pid:-}" ]; then
                   kill -TERM "${term_child_pid}" 2>/dev/null
               else
-                  term_kill_needed="yes"
+                  exit 143
               fi
           }
 
@@ -1288,16 +1432,44 @@ spec:
           {
               set +e
               term_child_pid=$1
-              if [[ -v term_kill_needed ]]; then
-                  kill -TERM "${term_child_pid}" 2>/dev/null
-              fi
               wait ${term_child_pid} 2>/dev/null
+              term_child_status=$?
+              while [ "${term_child_status}" -gt 128 ] && kill -0 "${term_child_pid}" 2>/dev/null; do
+                  wait ${term_child_pid} 2>/dev/null
+                  term_child_status=$?
+              done
               trap - TERM
-              wait ${term_child_pid} 2>/dev/null
+              if [ "${term_child_status}" -gt 128 ]; then
+                  wait ${term_child_pid} 2>/dev/null
+                  term_child_final_status=$?
+                  if [ "${term_child_final_status}" -ne 127 ]; then
+                      term_child_status=${term_child_final_status}
+                  fi
+              fi
               set -e
+              return ${term_child_status}
           }
 
-          rm -f /stackable/log/_vector/shutdown
+          {
+          stackable_run_exit_hooks() {
+              if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+                  stackable_wait_for_tee
+              fi
+              if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+                  stackable_create_vector_shutdown_file
+              fi
+          }
+          stackable_create_vector_shutdown_file() {
+              mkdir -p /stackable/log/_vector && touch /stackable/log/_vector/shutdown
+          }
+          stackable_record_sigterm() {
+              stackable_sigterm_received=1
+          }
+          [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
+          rm -f /stackable/log/_vector/shutdown &&
+              stackable_vector_shutdown_shell=$BASHPID &&
+              trap stackable_run_exit_hooks EXIT
+          }
           prepare_signal_handlers
           mkdir --parents "$FILE_LOG_DIRECTORY" || true
           containerdebug --output=/stackable/log/containerdebug-state.json --loop=30m &
@@ -1309,7 +1481,6 @@ spec:
           fi
           /stackable/hadoop/bin/hdfs journalnode  &
           wait_for_termination $!
-          mkdir -p /stackable/log/_vector && touch /stackable/log/_vector/shutdown
         command:
         - /bin/bash
         - -x

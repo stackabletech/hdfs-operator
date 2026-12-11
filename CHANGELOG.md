@@ -13,15 +13,30 @@ All notable changes to this project will be documented in this file.
 - BREAKING: With Kerberos enabled, the operator sets `hadoop.security.auth_to_local` on all roles
   to map the principals of the HDFS daemons to `nn`, `dn` and `jn`. A `configOverrides` entry for
   `hadoop.security.auth_to_local` replaces these rules and must include them ([#867]).
+- Bump `stackable-operator` to 0.124.0 ([#869]).
+- All containers the operator creates now set `allowPrivilegeEscalation: false` and drop all
+  capabilities, so product Pods meet the `restricted` Pod Security Standard ([#869]).
 
 ### Fixed
 
 - Kerberos-enabled clusters now enforce authentication on all HTTP endpoints of name, data and
   journal nodes, except the Prometheus metrics endpoint `/prom`. SPNEGO works both via the pod
   FQDNs and via the listener addresses published in the discovery ConfigMap ([#867]).
+- Fresh clusters created with `clusterOperation.reconciliationPaused` set to `true` no longer put
+  the operator into an endless reconciliation loop ([#869]).
+- The NameNode, DataNode and JournalNode containers now report the exit status of the HDFS process.
+  Previously the status was discarded and the containers always exited `0`, so a crashed HDFS
+  process was reported to Kubernetes as a clean exit. A container terminated by `SIGTERM` on Pod
+  deletion now reports `143`, which `kubectl` shows as `Reason: Error` ([#869]).
+- An `HdfsCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
+  crashes the operator. Resolving the product image panicked when it truncated the version label
+  at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
+  stopped the reconciliation of every HDFS cluster until the object was deleted. The object
+  is now rejected with a reconciliation error ([#869]).
 
 [#860]: https://github.com/stackabletech/hdfs-operator/pull/860
 [#867]: https://github.com/stackabletech/hdfs-operator/pull/867
+[#869]: https://github.com/stackabletech/hdfs-operator/pull/869
 
 ## [26.11.0] - 2026-11-20
 
