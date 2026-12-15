@@ -1,0 +1,244 @@
+= Decommissioning DataNodes
+:description: Remove Apache Hadoop HDFS DataNodes without data loss by decommissioning them first, for example to move data to a new role group on different storage.
+:hdfs-decommission-docs: https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsDataNodeAdminGuide.html
+
+Before you remove DataNodes from a cluster, decommission them in HDFS.
+Decommissioning copies every block replica on the excluded DataNodes to the remaining DataNodes and marks the excluded DataNodes as `Decommissioned` once that is done.
+Only then is it safe to delete their Pods and volumes.
+
+This applies whenever DataNodes go away for good:
+
+* Removing a DataNode role group, for example to move all data to a new role group that uses a different StorageClass.
+* Lowering the `replicas` of a DataNode role group.
+
+WARNING: Removing a role group or lowering its `replicas` deletes the Pods right away.
+xref:usage-guide/operations/graceful-shutdown.adoc[Graceful shutdown] does not decommission a DataNode.
+If the deleted DataNodes hold the only replicas of a block, that block is lost.
+
+The operator has no setting for decommissioning.
+The procedure below configures the exclude file of the NameNodes with xref:usage-guide/configuration-environment-overrides.adoc[configuration and Pod overrides] and runs the HDFS admin commands by hand.
+See the {hdfs-decommission-docs}[Apache Hadoop DataNode admin guide] for how decommissioning works in HDFS.
+
+The examples use the `simple-hdfs` cluster from the xref:getting_started/index.adoc[Getting Started] guide in the `default` namespace and move its data from a DataNode role group `old` to a role group `new`.
+
+== Requirements
+
+Decommissioning only completes once every block has its full replication on DataNodes that are not being decommissioned.
+Before you start, make sure that:
+
+* The DataNodes that stay in the cluster are at least as many as the highest replication factor of any file, by default `spec.clusterConfig.dfsReplication`.
+  Otherwise decommissioning never finishes.
+* The DataNodes that stay in the cluster have enough free capacity for all data on the DataNodes you remove.
+
+Run the `hdfs` commands below in an HDFS superuser environment, either a client configured with a superuser account or inside a NameNode container.
+In a cluster with Kerberos enabled, this requires a valid ticket for a superuser principal.
+
+== Enable the exclude file
+
+The NameNodes read the list of DataNodes to decommission from the file set in `dfs.hosts.exclude`.
+Provide the file as a ConfigMap:
+
+[source,yaml]
+----
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: simple-hdfs-dn-exclude
+data:
+  dfs.exclude: ""
+----
+
+Mount the ConfigMap into the `namenode` container and point `dfs.hosts.exclude` at it:
+
+[source,yaml]
+----
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: simple-hdfs
+spec:
+  nameNodes:
+    configOverrides:
+      hdfs-site.xml:
+        dfs.hosts.exclude: /stackable/exclude/dfs.exclude
+    podOverrides:
+      spec:
+        containers:
+          - name: namenode
+            volumeMounts:
+              - name: dn-exclude
+                mountPath: /stackable/exclude
+        volumes:
+          - name: dn-exclude
+            configMap:
+              name: simple-hdfs-dn-exclude
+    roleGroups:
+      default:
+        replicas: 2
+  ...
+----
+
+This restarts the NameNodes once.
+You can keep the setting in place permanently, so later decommissions need no restart.
+An empty exclude file excludes no DataNodes.
+
+== Add the new DataNodes
+
+Skip this step if you only lower the number of DataNodes and the remaining ones have enough capacity.
+
+Add the new role group next to the existing one, for example with a different StorageClass:
+
+[source,yaml]
+----
+spec:
+  dataNodes:
+    roleGroups:
+      old:
+        replicas: 3
+      new:
+        replicas: 3
+        config:
+          resources:
+            storage:
+              data:
+                capacity: 100Gi
+                storageClass: new-disks
+----
+
+The existing DataNodes keep running.
+Wait until all Pods of the new role group are ready and appear as live DataNodes in `hdfs dfsadmin -report`.
+
+You do not need to run the HDFS balancer.
+Decommissioning copies the replicas to the new DataNodes.
+
+== Decommission the DataNodes
+
+List the names under which the DataNodes are registered with the NameNodes:
+
+[source,shell]
+----
+$ hdfs dfsadmin -report | grep '^Name:'
+Name: simple-hdfs-datanode-new-0-listener.default.svc.cluster.local:9866
+Name: simple-hdfs-datanode-new-1-listener.default.svc.cluster.local:9866
+Name: simple-hdfs-datanode-new-2-listener.default.svc.cluster.local:9866
+Name: simple-hdfs-datanode-old-0-listener.default.svc.cluster.local:9866
+Name: simple-hdfs-datanode-old-1-listener.default.svc.cluster.local:9866
+Name: simple-hdfs-datanode-old-2-listener.default.svc.cluster.local:9866
+----
+
+The *Datanodes* tab of the NameNode web UI shows the same name with the rack in front and the IP address after it, for example `/default-rack/simple-hdfs-datanode-old-0-listener.default.svc.cluster.local:9866 (10.42.4.9:9866)`.
+
+Add the DataNodes to remove to the exclude file, one host name per line, without the rack, the port and the IP address:
+
+[source,yaml]
+----
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: simple-hdfs-dn-exclude
+data:
+  dfs.exclude: |
+    simple-hdfs-datanode-old-0-listener.default.svc.cluster.local
+    simple-hdfs-datanode-old-1-listener.default.svc.cluster.local
+    simple-hdfs-datanode-old-2-listener.default.svc.cluster.local
+----
+
+[IMPORTANT]
+====
+When you lower the `replicas` of a role group instead of removing it, Kubernetes always deletes the Pods with the highest ordinals.
+You cannot choose which DataNodes go.
+Going from 5 to 3 replicas in role group `default` removes `simple-hdfs-datanode-default-3` and `simple-hdfs-datanode-default-4`, so exclude exactly those.
+If you decommission other DataNodes, such as `simple-hdfs-datanode-default-0`, they stay in the cluster as decommissioned nodes, and the Pods that are deleted still hold data.
+====
+
+The kubelet updates the mounted file with a delay of up to about a minute.
+Check that every NameNode sees the new content before you continue:
+
+[source,shell]
+----
+$ kubectl exec simple-hdfs-namenode-default-0 -c namenode -- cat /stackable/exclude/dfs.exclude
+$ kubectl exec simple-hdfs-namenode-default-1 -c namenode -- cat /stackable/exclude/dfs.exclude
+----
+
+Then tell the NameNodes to reread the file.
+The command reaches all NameNodes of the cluster.
+The web UI has no equivalent:
+
+[source,shell]
+----
+$ hdfs dfsadmin -refreshNodes
+Refresh nodes successful for simple-hdfs-namenode-default-0.simple-hdfs-namenode-default.default.svc.cluster.local/10.42.4.12:8020
+Refresh nodes successful for simple-hdfs-namenode-default-1.simple-hdfs-namenode-default.default.svc.cluster.local/10.42.3.13:8020
+----
+
+The excluded DataNodes change to `Decommission in progress`.
+The time decommissioning takes grows with the amount of data on them.
+Check which DataNodes are still being decommissioned:
+
+[source,shell]
+----
+$ hdfs dfsadmin -report -decommissioning
+----
+
+In the NameNode web UI, the *Decommissioning* section of the *Datanodes* tab lists the same DataNodes with the number of blocks each still has to replicate.
+
+Wait until this lists no DataNodes and `hdfs dfsadmin -report` shows `Decommission Status : Decommissioned` for each excluded DataNode.
+The web UI shows the state of each DataNode on the *Datanodes* tab.
+Then confirm that no blocks are missing or under-replicated:
+
+[source,shell]
+----
+$ hdfs fsck /
+...
+Status: HEALTHY
+...
+ Under-replicated blocks:	0 (0.0 %)
+...
+ Missing blocks:		0
+...
+----
+
+The *Overview* tab of the web UI shows the number of under-replicated blocks and a warning if blocks are missing.
+
+== Remove the DataNodes
+
+Once decommissioning is complete, remove the role group `old` from the HdfsCluster, or lower the `replicas` of the role group.
+The operator deletes the StatefulSet or Kubernetes deletes the excess Pods.
+
+The PersistentVolumeClaims of the removed DataNodes stay behind.
+Delete them once you no longer need the data on them:
+
+[source,shell]
+----
+$ kubectl get pvc -o name | grep simple-hdfs-datanode-old
+persistentvolumeclaim/data-simple-hdfs-datanode-old-0
+persistentvolumeclaim/data-simple-hdfs-datanode-old-1
+persistentvolumeclaim/data-simple-hdfs-datanode-old-2
+$ kubectl delete pvc data-simple-hdfs-datanode-old-0 data-simple-hdfs-datanode-old-1 data-simple-hdfs-datanode-old-2
+----
+
+== Clean up the NameNodes
+
+The NameNodes list the removed DataNodes as dead once their heartbeats time out, which takes about 10 minutes with the default settings.
+Check this with `hdfs dfsadmin -report -dead`, or on the *Datanodes* tab of the web UI, which marks them as `Decommissioned & dead`.
+After that, clear the exclude file again, so the names are free if a DataNode with the same name is added later:
+
+[source,yaml]
+----
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: simple-hdfs-dn-exclude
+data:
+  dfs.exclude: ""
+----
+
+Wait until every NameNode sees the empty file, then run `hdfs dfsadmin -refreshNodes` again.
+
+The dead DataNodes stay in the NameNode reports until the NameNodes restart.
+To remove them, restart the NameNodes:
+
+[source,shell]
+----
+$ kubectl rollout restart statefulset/simple-hdfs-namenode-default
+----

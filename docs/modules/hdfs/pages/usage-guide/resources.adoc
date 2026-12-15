@@ -82,6 +82,8 @@ By configuring and using a dedicated https://kubernetes.io/docs/concepts/storage
 You might need to re-create the StatefulSet to apply the new PVC configuration because of https://github.com/kubernetes/kubernetes/issues/68737[this Kubernetes issue].
 You can delete the StatefulSet using `kubectl delete statefulsets --cascade=orphan <statefulset>`.
 The hdfs-operator recreates the StatefulSet automatically.
+
+To move DataNode data to a different StorageClass, add a new role group with that StorageClass and decommission the old one as described in xref:usage-guide/operations/decommissioning-datanodes.adoc[].
 ====
 
 == Resource Requests
