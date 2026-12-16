@@ -2,3 +2,6 @@
 :description: When scaling namenodes up, make sure to increase the replica count only by one and not more nodes at once.
 
 When scaling name nodes up, make sure to increase the replica count only by one and not more nodes at once.
+
+Before you scale DataNodes down or remove a DataNode role group, decommission the DataNodes as described in xref:usage-guide/operations/decommissioning-datanodes.adoc[].
+Otherwise blocks whose replicas are all on the removed DataNodes are lost.

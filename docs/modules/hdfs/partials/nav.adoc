@@ -17,6 +17,7 @@
 *** xref:hdfs:usage-guide/operations/rack-awareness.adoc[]
 *** xref:hdfs:usage-guide/operations/pod-disruptions.adoc[]
 *** xref:hdfs:usage-guide/operations/graceful-shutdown.adoc[]
+*** xref:hdfs:usage-guide/operations/decommissioning-datanodes.adoc[]
 * xref:hdfs:reference/index.adoc[]
 ** xref:hdfs:reference/crds.adoc[]
 *** {crd-ref}/hdfs.stackable.tech/v1alpha1/hdfscluster{crd-ref-release}[HdfsCluster {external-link-icon}^]
