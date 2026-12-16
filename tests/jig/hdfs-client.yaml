@@ -1,0 +1,71 @@
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hdfs-client
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hdfs-client
+  template:
+    metadata:
+      labels:
+        app: hdfs-client
+    spec:
+      containers:
+        - name: hdfs-client
+          # The datanodes' image, so a custom Hadoop image is the client too.
+          image: {{ vars.hadoop_image }}
+          command: [sleep, infinity]
+          env:
+            - name: HADOOP_CONF_DIR
+              value: /stackable/conf/hdfs
+            - name: KRB5_CONFIG
+              value: /stackable/kerberos/krb5.conf
+            - name: HADOOP_OPTS
+              value: -Djava.security.krb5.conf=/stackable/kerberos/krb5.conf
+          volumeMounts:
+            - name: hdfs-discovery
+              mountPath: /stackable/conf/hdfs
+            - name: kerberos
+              mountPath: /stackable/kerberos
+          resources:
+            requests:
+              memory: 512Mi
+              cpu: 100m
+            limits:
+              memory: 512Mi
+              cpu: "1"
+      volumes:
+        - name: hdfs-discovery
+          configMap:
+            name: hdfs
+        # One keytab with a principal per user, `<user>/hdfs-client.<namespace>.svc.cluster.local`.
+        - name: kerberos
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/class: kerberos-{{ namespace }}
+                  secrets.stackable.tech/scope: service=hdfs-client
+                  secrets.stackable.tech/kerberos.service.names: admin,alice,bob
+              spec:
+                storageClassName: secrets.stackable.tech
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: "1"
+      securityContext:
+        fsGroup: 1000
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hdfs-client
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1

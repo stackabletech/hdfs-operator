@@ -1,0 +1,44 @@
+# Every role serves async-profiler's `/prof` endpoint, and the flame graph it names can be fetched.
+#
+# Also checked: the flame graph has to hold samples, among them the `/jmx` requests sent while the
+# profiler ran. A 200 alone passes with a profiler that records nothing: the flame graph of an idle
+# namenode profiled for one second holds no sample on k3d.
+#
+# There is no ZookeeperZnode. The namenodes take the ZooKeeper's own discovery ConfigMap, as in the
+# other cases here, because a znode is not part of what profiling needs. The test runner has no
+# ServiceAccount or Role, because it needs no privileges.
+#
+# What tells each dimension's values apart:
+# - hadoop_version: nothing reads the version back. Each version's profiler runs in that version's
+#   image, which is what the case is about.
+dimensions:
+  - hadoop_version
+  - zookeeper_version: last
+
+tasks:
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  # A program because jig cannot send an HTTP request from inside the cluster. One step per role,
+  # so a role that cannot be profiled does not hide the others' result.
+  - id: run-profiler
+    needs: [test-runner]
+    timeout: 5m
+    steps:
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [namenode, "9870"]}
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [datanode, "9864"]}
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [journalnode, "8480"]}

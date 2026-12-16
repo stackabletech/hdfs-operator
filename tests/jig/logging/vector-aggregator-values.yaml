@@ -1,0 +1,353 @@
+# Rendered as a Tera template by the `helm:` step that names it, then piped to helm on stdin.
+---
+role: Aggregator
+service:
+  ports:
+  - name: api
+    port: 8686
+    protocol: TCP
+    targetPort: 8686
+  - name: vector
+    port: 6123
+    protocol: TCP
+    targetPort: 6000
+customConfig:
+  api:
+    address: 0.0.0.0:8686
+    enabled: true
+  sources:
+    vector:
+      address: 0.0.0.0:6000
+      type: vector
+      version: "2"
+  transforms:
+    validEvents:
+      type: filter
+      inputs: [vector]
+      condition: is_null(.errors)
+    filteredAutomaticLogConfigNameNode0:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "hdfs"
+    filteredAutomaticLogConfigNameNode1:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-1" &&
+        .container == "hdfs"
+    filteredAutomaticLogConfigNameNode0Zkfc:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "zkfc"
+    filteredAutomaticLogConfigNameNode1Zkfc:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-1" &&
+        .container == "zkfc"
+    filteredAutomaticLogConfigNameNode0Containerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "containerdebug"
+    filteredAutomaticLogConfigNameNode0Vector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "vector"
+    filteredAutomaticLogConfigNameNode1Containerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-1" &&
+        .container == "containerdebug"
+    filteredAutomaticLogConfigNameNode1Vector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-1" &&
+        .container == "vector"
+    filteredAutomaticLogConfigNameNode0FormatNameNodeLog4j:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "format-namenodes" &&
+        .file == "format-namenodes.log4j.xml"
+    filteredAutomaticLogConfigNameNode0FormatNameNodeStdout:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "format-namenodes" &&
+        .file == "container.stdout.log"
+    filteredAutomaticLogConfigNameNode0FormatNameNodeStderr:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "format-namenodes" &&
+        .file == "container.stderr.log"
+    filteredAutomaticLogConfigNameNode1FormatNameNodeLog4j:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-1" &&
+        .container == "format-namenodes" &&
+        .file == "format-namenodes.log4j.xml"
+    filteredAutomaticLogConfigNameNode1FormatNameNodeStdout:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-1" &&
+        .container == "format-namenodes" &&
+        .file == "container.stdout.log"
+    filteredAutomaticLogConfigNameNode1FormatNameNodeStderr:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-1" &&
+        .container == "format-namenodes" &&
+        .file == "container.stderr.log"
+    filteredAutomaticLogConfigNameNode0FormatZookeeperLog4j:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "format-zookeeper" &&
+        .file == "format-zookeeper.log4j.xml"
+    filteredAutomaticLogConfigNameNode0FormatZookeeperStdout:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "format-zookeeper" &&
+        .file == "container.stdout.log"
+    filteredAutomaticLogConfigNameNode0FormatZookeeperStderr:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "format-zookeeper" &&
+        .file == "container.stderr.log"
+    # No filter for namenode-1's format-zookeeper. The operator's
+    # `bash_capture_shell_helper` sends output to background `tee` processes and never waits for
+    # them, and on any pod but the first that script is a few lines and an exit, so the container
+    # can finish before either file gets a line. The other init containers run Hadoop commands
+    # that take seconds after their first lines.
+    filteredAutomaticLogConfigDataNode0:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-datanode-default-0" &&
+        .container == "hdfs"
+    filteredAutomaticLogConfigDataNode0Containerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-datanode-default-0" &&
+        .container == "containerdebug"
+    filteredAutomaticLogConfigDataNode0Vector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-datanode-default-0" &&
+        .container == "vector"
+    filteredAutomaticLogConfigDataNode0WaitForNameNodesLog4j:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-datanode-default-0" &&
+        .container == "wait-for-namenodes" &&
+        .file == "wait-for-namenodes.log4j.xml"
+    filteredAutomaticLogConfigDataNode0WaitForNameNodesStdout:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-datanode-default-0" &&
+        .container == "wait-for-namenodes" &&
+        .file == "container.stdout.log"
+    filteredAutomaticLogConfigDataNode0WaitForNameNodesStderr:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-datanode-default-0" &&
+        .container == "wait-for-namenodes" &&
+        .file == "container.stderr.log"
+    filteredAutomaticLogConfigJournalNode0:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-journalnode-default-0" &&
+        .container == "hdfs"
+    filteredAutomaticLogConfigJournalNode0Containerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-journalnode-default-0" &&
+        .container == "containerdebug"
+    filteredAutomaticLogConfigJournalNode0Vector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-journalnode-default-0" &&
+        .container == "vector"
+    filteredCustomLogConfigNameNode0:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-0" &&
+        .container == "hdfs"
+    filteredCustomLogConfigNameNode1:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-1" &&
+        .container == "hdfs"
+    filteredCustomLogConfigNameNode0Zkfc:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-0" &&
+        .container == "zkfc"
+    filteredCustomLogConfigNameNode1Zkfc:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-1" &&
+        .container == "zkfc"
+    filteredCustomLogConfigNameNode0Containerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-0" &&
+        .container == "containerdebug"
+    filteredCustomLogConfigNameNode0Vector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-0" &&
+        .container == "vector"
+    filteredCustomLogConfigNameNode1Containerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-1" &&
+        .container == "containerdebug"
+    filteredCustomLogConfigNameNode1Vector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-1" &&
+        .container == "vector"
+    filteredCustomLogConfigNameNode0FormatNameNodes:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-0" &&
+        .container == "format-namenodes"
+    filteredCustomLogConfigNameNode1FormatNamenodes:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-1" &&
+        .container == "format-namenodes"
+    filteredCustomLogConfigNameNode0FormatZookeeper:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-namenode-default-0" &&
+        .container == "format-zookeeper"
+    filteredCustomLogConfigDataNode0:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-datanode-default-0" &&
+        .container == "hdfs"
+    filteredCustomLogConfigDataNode0Containerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-datanode-default-0" &&
+        .container == "containerdebug"
+    filteredCustomLogConfigDataNode0Vector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-datanode-default-0" &&
+        .container == "vector"
+    filteredCustomLogConfigDataNode0WaitForNameNodes:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-datanode-default-0" &&
+        .container == "wait-for-namenodes"
+    filteredCustomLogConfigJournalNode0:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-journalnode-default-0" &&
+        .container == "hdfs"
+    filteredCustomLogConfigJournalNode0Containerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-journalnode-default-0" &&
+        .container == "containerdebug"
+    filteredCustomLogConfigJournalNode0Vector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-custom-log-journalnode-default-0" &&
+        .container == "vector"
+    # Without it, nothing shows the prepared events arrived, and `filteredInvalidEvents` stays at
+    # zero just as well when the agent never read them. The file holds valid events beside the
+    # malformed ones, so the parser has to pass at least one through.
+    filteredPreparedLogsLog4j:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-0" &&
+        .container == "prepared-logs" &&
+        .file == "prepared-logs.log4j.xml"
+    filteredInvalidEvents:
+      type: filter
+      inputs: [vector]
+      condition: |-
+        .timestamp == from_unix_timestamp!(0) ||
+        is_null(.level) ||
+        is_null(.logger) ||
+        is_null(.message)
+  sinks:
+    test:
+      inputs: [filtered*]
+      type: blackhole
+    # Every event the agents send, so the aggregator's log shows which pod and container names
+    # arrived when a `filtered*` counter stays at zero. A failed CI run cannot be repeated with it
+    # switched on, so it stays on at the price of the log volume. `drop_newest`, so a stalled
+    # stdout cannot fail the test.
+    stdout:
+      inputs: [vector]
+      type: console
+      encoding:
+        codec: json
+      buffer:
+        when_full: drop_newest
+{%- if env.VECTOR_AGGREGATOR %}
+    # Forward everything on to an aggregator outside the run, when one is configured. `drop_newest`
+    # so back pressure from it cannot fail a test that is not about it.
+    aggregator:
+      inputs: [vector]
+      type: vector
+      routing:
+        endpoints:
+          - {{ env.VECTOR_AGGREGATOR }}
+      buffer:
+        when_full: drop_newest
+{%- endif %}

@@ -1,0 +1,357 @@
+# Two namenodes in HA, one journalnode, one or two datanodes, and a ZooKeeper for the failover lock.
+#
+# The Vector agent is off. The `logging` case covers it.
+#
+# What tells each dimension's values apart:
+# - hadoop_version: `check-cluster`, which reads the version the namenodes report.
+# - zookeeper_version: nothing, so only the newest runs. Any version that holds the failover lock,
+#   which `check-cluster`'s one active namenode needs, passes alike.
+# - number_of_datanodes: `check-cluster`, the datanodes in service per storage type, and the
+#   StatefulSet and PodDisruptionBudget counts in hdfs-assert.yaml.
+# - datanode_pvcs: `check-ssd`, a file written under ALL_SSD lands on the SSD volume; `check-cluster`,
+#   which storage types the datanodes report; the PVCs and `dfs.datanode.data.dir`.
+# - listener_class: only the annotations in hdfs-assert.yaml. The round trip passes for both
+#   classes, since a pod reaches a ClusterIP and a NodePort alike.
+dimensions:
+  - hadoop_version
+  - zookeeper_version: last
+  - number_of_datanodes
+  - datanode_pvcs
+  - listener_class
+
+consts:
+  roles:
+    - role: namenode
+      ports: [{name: rpc, port: 8020}, {name: http, port: 9870}]
+      metrics: 9870
+      jmx: 8183
+    - role: datanode
+      ports: [{name: data, port: 9866}, {name: ipc, port: 9867}, {name: http, port: 9864}]
+      metrics: 9864
+      jmx: 8082
+    - role: journalnode
+      ports: [{name: rpc, port: 8485}, {name: http, port: 8480}]
+      metrics: 8480
+      jmx: 8081
+  # The containers of each role, and so the log4j configs in its rolegroup ConfigMap.
+  rolegroup_config_maps:
+    - role: namenode
+      containers: [format-namenodes, format-zookeeper, hdfs, zkfc]
+    - role: datanode
+      containers: [hdfs, wait-for-namenodes]
+    - role: journalnode
+      containers: [hdfs]
+  storage_types:
+    default: DISK
+    2hdd-1ssd: DISK,SSD
+
+tasks:
+  - id: setup
+    steps:
+      - manifests: limit-range.yaml
+
+  - id: install-zookeeper
+    needs: [setup]
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: hdfs.yaml
+      - manifests: hdfs-assert.yaml
+      - manifests: config-assert.yaml
+
+  # The core-site configOverride is declared on the namenodes and datanodes only, so the
+  # journalnodes' core-site.xml must not have it. Shell because an assertion cannot say that an
+  # element selected by name is not there.
+  - id: check-journalnode-override
+    needs: [install-hdfs]
+    timeout: 1m
+    steps:
+      - run: |
+          core_site=$(kubectl get configmap -n {{ namespace }} hdfs-journalnode-default -o jsonpath='{.data.core-site\.xml}')
+          grep -q '<configuration>' <<<"$core_site"
+          if grep -q ipc.client.connect.max.retries.on.timeouts <<<"$core_site"; then
+            echo "the journalnodes' core-site.xml has the override declared for the other roles:" >&2
+            echo "$core_site" >&2
+            exit 1
+          fi
+
+  - id: check-containerdebug
+    needs: [install-hdfs]
+    timeout: 2m
+    steps:
+      # A file inside a running container, which no assertion can reach.
+      - check: |
+          kubectl exec -n {{ namespace }} --container namenode hdfs-namenode-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
+          kubectl exec -n {{ namespace }} --container datanode hdfs-datanode-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
+          kubectl exec -n {{ namespace }} --container journalnode hdfs-journalnode-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
+
+  - id: check-native
+    needs: [install-hdfs]
+    timeout: 2m
+    steps:
+      - check:
+          program: check_native.sh
+          pod: hdfs-namenode-default-0
+          container: namenode
+
+  # Mounts the discovery ConfigMap, which exists only once the operator has reconciled.
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  # The namenodes' own view of the cluster: the Hadoop version, HA formed, every datanode in service.
+  # A program because jig cannot assert on an HTTP endpoint inside the cluster, and cannot pick
+  # the active namenode to send a request to, which `webhdfs.py` finds through each one's `/jmx`.
+  - id: check-cluster
+    needs: [install-hdfs, test-runner]
+    timeout: 3m
+    steps:
+      - &check-cluster
+        timeout: 2m
+        check:
+          program: ../webhdfs.py
+          pod: test-runner-0
+          args:
+            - cluster
+            - "{{ dimensions.hadoop_version.version }}"
+            - "{{ dimensions.number_of_datanodes }}"
+            - "{{ consts.storage_types[dimensions.datanode_pvcs] }}"
+
+  # A file written through WebHDFS and read back, as a client given the discovery ConfigMap would.
+  - id: check-round-trip
+    needs: [check-cluster]
+    timeout: 3m
+    steps:
+      - check:
+          program: ../webhdfs.py
+          pod: test-runner-0
+          args: [write, /smoke/testdata.txt]
+
+  # Data under ALL_SSD lands on the datanodes' SSD volume. Only the SSD-labelled PVC makes that
+  # possible, so this fails if `hdfsStorageType: SSD` is not passed through.
+  - id: check-ssd
+    needs: [check-cluster]
+    if: dimensions.datanode_pvcs == "2hdd-1ssd"
+    timeout: 3m
+    steps:
+      - check:
+          program: ../webhdfs.py
+          pod: test-runner-0
+          args: [write, /smoke-ssd/testdata.txt, ALL_SSD]
+
+  - id: check-metrics
+    needs: [check-round-trip]
+    timeout: 2m
+    steps:
+      # Every rule in the JMX exporter's configuration is covered by one metric, with the labels
+      # that rule gives it and no others.
+      - check:
+          http: http://hdfs-namenode-default-metrics.{{ namespace }}.svc.cluster.local:8183/metrics
+          pod: test-runner-0
+          response:
+            status: 200
+            body:
+              $jig/metric:
+                # Kind "MetricsSystem"
+                - name: hadoop_namenode_num_active_sources
+                  labels: {$jig/exact: true, kind: MetricsSystem, role: NameNode, service: HDFS, sub: Stats}
+                # Attribute "Total"
+                - name: hadoop_namenode_total
+                  labels: {$jig/exact: true, kind: NameNodeInfo, role: NameNode, service: HDFS}
+                # Counter suffixed with "_total"
+                - name: hadoop_namenode_files_total
+                  labels: {$jig/exact: true, kind: FSNamesystem, role: NameNode, service: HDFS}
+                # Metric suffixed with "_created"
+                - name: hadoop_namenode_files_created_
+                  labels: {$jig/exact: true, kind: NameNodeActivity, role: NameNode, service: HDFS}
+                # Boolean metric
+                - name: hadoop_namenode_security_enabled
+                  labels: {$jig/exact: true, kind: NameNodeStatus, role: NameNode, service: HDFS}
+                # Non-special metric
+                - name: hadoop_namenode_files_deleted
+                  labels: {$jig/exact: true, kind: NameNodeActivity, role: NameNode, service: HDFS}
+      - check:
+          http: http://hdfs-datanode-default-metrics.{{ namespace }}.svc.cluster.local:8082/metrics
+          pod: test-runner-0
+          response:
+            status: 200
+            body:
+              $jig/metric:
+                # Kind "MetricsSystem"
+                - name: hadoop_datanode_num_active_sources
+                  labels: {$jig/exact: true, kind: MetricsSystem, role: DataNode, service: HDFS, sub: Stats}
+                # Kind "FSDatasetState" suffixed with "_total"
+                - name: hadoop_datanode_estimated_capacity_lost_total
+                  labels: {$jig/exact: true, fsdatasetid: {$jig/notEmpty: true}, kind: FSDatasetState, role: DataNode, service: HDFS}
+                # Kind "FSDatasetState"
+                - name: hadoop_datanode_capacity
+                  labels: {$jig/exact: true, fsdatasetid: {$jig/notEmpty: true}, kind: FSDatasetState, role: DataNode, service: HDFS}
+                # Kind "DataNodeActivity" suffixed with "_info"
+                - name: hadoop_datanode_blocks_get_local_path_info_
+                  labels: &datanode-activity
+                    $jig/exact: true
+                    host: {$jig/regex: 'hdfs-datanode-default-\d+\.hdfs-datanode-default\..+\.svc\.cluster\.local'}
+                    kind: DataNodeActivity
+                    port: 9866
+                    role: DataNode
+                    service: HDFS
+                # Kind "DataNodeActivity"
+                - name: hadoop_datanode_blocks_read
+                  labels: *datanode-activity
+                # Counter suffixed with "_total"
+                - name: hadoop_datanode_estimated_capacity_lost_total
+                  labels: {$jig/exact: true, kind: FSDatasetState, role: DataNode, service: HDFS}
+                # Boolean metric
+                - name: hadoop_datanode_security_enabled
+                  labels: {$jig/exact: true, kind: DataNodeInfo, role: DataNode, service: HDFS}
+                # Non-special metric
+                - name: hadoop_datanode_gc_count
+                  labels: {$jig/exact: true, kind: JvmMetrics, role: DataNode, service: HDFS}
+      - check:
+          http: http://hdfs-journalnode-default-metrics.{{ namespace }}.svc.cluster.local:8081/metrics
+          pod: test-runner-0
+          response:
+            status: 200
+            body:
+              $jig/metric:
+                # Kind "MetricsSystem"
+                - name: hadoop_journalnode_num_active_sources
+                  labels: {$jig/exact: true, kind: MetricsSystem, role: JournalNode, service: HDFS, sub: Stats}
+                # Non-special metric; JournalNode has no boolean metric
+                - name: hadoop_journalnode_bytes_written
+                  labels: {$jig/exact: true, kind: Journal-hdfs, role: JournalNode, service: HDFS}
+      # Hadoop's native Prometheus endpoint. The data directories depend on the PVCs.
+      - check:
+          http: http://hdfs-namenode-default-metrics.{{ namespace }}.svc.cluster.local:9870/prom
+          pod: test-runner-0
+          response:
+            status: 200
+            body:
+              $jig/metric:
+                - name: metrics_system_num_active_sources
+                  labels: {$jig/exact: true, context: metricssystem, hostname: &namenode {$jig/regex: 'hdfs-namenode-default-\d+'}}
+                - name: namenode_total_file_ops
+                  labels: &namenode-dfs {$jig/exact: true, processname: NameNode, sessionid: "null", context: dfs, hostname: *namenode}
+                - name: namenode_files_created
+                  labels: *namenode-dfs
+                - name: namenode_files_deleted
+                  labels: *namenode-dfs
+      - check:
+          http: http://hdfs-datanode-default-metrics.{{ namespace }}.svc.cluster.local:9864/prom
+          pod: test-runner-0
+          response:
+            status: 200
+            body:
+              $jig/metric:
+                - name: metrics_system_num_active_sources
+                  labels: {context: metricssystem, hostname: {$jig/regex: 'hdfs-datanode-default-\d+.*'}}
+                - name: datanode_blocks_get_local_path_info
+                  labels: &datanode-dfs {$jig/exact: true, sessionid: "null", context: dfs, hostname: &datanode {$jig/regex: 'hdfs-datanode-default-\d+'}}
+                - name: datanode_blocks_read
+                  labels: *datanode-dfs
+                - name: jvm_metrics_gc_count
+                  labels: {$jig/exact: true, context: jvm, processname: DataNode, sessionid: "null", hostname: *datanode}
+                - name: org_apache_hadoop_hdfs_server_datanode_fsdataset_impl_fs_dataset_impl_capacity
+                  labels: &fsdataset
+                    $jig/exact: true
+                    context: FSDatasetState
+                    storageinfo: "FSDataset{dirpath='[{% if dimensions.datanode_pvcs == 'default' %}/stackable/data/data/datanode{% else %}/stackable/data/hdd/datanode, /stackable/data/hdd-1/datanode, /stackable/data/ssd/datanode{% endif %}]'}"
+                    hostname: *datanode
+                - name: org_apache_hadoop_hdfs_server_datanode_fsdataset_impl_fs_dataset_impl_estimated_capacity_lost_total
+                  labels: *fsdataset
+      - check:
+          http: http://hdfs-journalnode-default-metrics.{{ namespace }}.svc.cluster.local:8480/prom
+          pod: test-runner-0
+          response:
+            status: 200
+            body:
+              $jig/metric:
+                - name: metrics_system_num_active_sources
+                  labels: {$jig/exact: true, context: metricssystem, hostname: {$jig/regex: 'hdfs-journalnode-default-\d+'}}
+                - name: journal_node_bytes_written
+                  labels: {$jig/exact: true, context: dfs, journalid: hdfs, hostname: {$jig/regex: 'hdfs-journalnode-default-\d+'}}
+
+  # Chaos monkey: pods deleted under the cluster, first some, then all of them
+  # repeatedly, ZooKeeper included. On one combination only, since it takes longer than the rest of
+  # the case. "3.9.6" is the last `zookeeper_version`, written out because a condition cannot ask
+  # for `last`.
+  #
+  # Pods on some providers stay Terminating for a long time. These deletions are graceful, since
+  # `delete:` cannot force, so on such a cluster a `recreated:` window runs out on a pod that never
+  # left. On k3d a deleted pod was back within 2s, and the second pod of a StatefulSet within 45s of
+  # the first. The windows are that plus a margin.
+  #
+  # Also checked: every deletion has to be followed by a new pod, so the readiness that follows is
+  # not the old pods' status; after each round the namenodes have to agree on one active and one
+  # standby; and at the end the file written before the first round has to read back.
+  - id: chaos-monkey
+    needs: [check-containerdebug, check-native, check-ssd, check-metrics]
+    if: >-
+      dimensions.number_of_datanodes == "2" and dimensions.datanode_pvcs == "2hdd-1ssd"
+      and dimensions.listener_class == "cluster-internal"
+      and dimensions.zookeeper_version.version == "3.9.6"
+    timeout: 60m
+    steps:
+      # The first pod of every role, so one of the two namenodes.
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-journalnode-default-0}}
+        recreated: 30s
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-namenode-default-0}}
+        recreated: 30s
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-datanode-default-0}}
+        recreated: 30s
+      - &ready
+        manifests: ready.yaml
+        timeout: 5m
+      - *check-cluster
+
+      # The last pod of every role that has two.
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-namenode-default-1}}
+        recreated: 30s
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-datanode-default-1}}
+        recreated: 30s
+      - *ready
+      - *check-cluster
+
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-zk-server-default-0}}
+        recreated: 30s
+      - *ready
+      - *check-cluster
+
+      # Everything, three times, and each time again as soon as the pods are back. A StatefulSet
+      # recreates its second pod only once the first is ready, hence the longer window.
+      - &delete-zookeeper
+        delete: {apiVersion: v1, kind: Pod, metadata: {labels: {app.kubernetes.io/name: zookeeper}}}
+        recreated: 30s
+      - &delete-hdfs
+        delete: {apiVersion: v1, kind: Pod, metadata: {labels: {app.kubernetes.io/name: hdfs}}}
+        recreated: 2m
+      - *delete-zookeeper
+      - *delete-hdfs
+      - *ready
+      - *check-cluster
+
+      - *delete-zookeeper
+      - *delete-hdfs
+      - *delete-zookeeper
+      - *delete-hdfs
+      - *ready
+      - *check-cluster
+
+      - *delete-zookeeper
+      - *delete-hdfs
+      - *delete-zookeeper
+      - *delete-hdfs
+      - *ready
+      - *check-cluster
+
+      - check:
+          program: ../webhdfs.py
+          pod: test-runner-0
+          args: [read, /smoke/testdata.txt]

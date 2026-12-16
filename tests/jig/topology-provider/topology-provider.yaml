@@ -1,0 +1,68 @@
+# A Kerberized HDFS whose datanodes are placed in racks by Stackable's topology provider, from their
+# node's hostname label and their own rolegroup label.
+#
+# Also checked: every datanode has to be in service in the rack its own pod's labels give, as the
+# namenode reports it. One line of `dfsadmin -printTopology` matching `Rack: /.*/rackcheck` would
+# hold when a single datanode of the three got a rack, and for any hostname.
+#
+# The node's hostname is read as `spec.nodeName`, which equals the `kubernetes.io/hostname` label on
+# k3d and kind but not on every cluster; jig cannot read a label of an object named by another
+# binding. On a one-node cluster every datanode is in the same rack, so a provider that read the
+# wrong node's label would still pass there.
+#
+# The realm is `last` of the suite's two, because nothing here depends on it, and the KDC fixture is
+# the one `kerberos` uses. The client is `kerberos`'s too, running as its `admin` principal with a
+# superuser mapping. The client has no ServiceAccount or Role, as in `kerberos`, because it needs no
+# privileges. The KDC has its own.
+#
+# What tells each dimension's values apart: every dimension is pinned to one value.
+dimensions:
+  - hadoop_version: last
+  - zookeeper_version: last
+  - kerberos_realm: last
+
+tasks:
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: ../krb5-kdc.yaml
+      - manifests: ../kerberos-secretclass.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-kdc, install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: hdfs-client
+    needs: [install-hdfs]
+    timeout: 5m
+    vars:
+      hadoop_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: hdfs-datanode-rackcheck
+        field: spec.template.spec.containers[name=datanode].image
+    steps:
+      - manifests: ../hdfs-client.yaml
+
+  - id: check-topology
+    needs: [hdfs-client]
+    timeout: 5m
+    vars:
+      node_0: {apiVersion: v1, kind: Pod, name: hdfs-datanode-rackcheck-0, field: spec.nodeName}
+      node_1: {apiVersion: v1, kind: Pod, name: hdfs-datanode-rackcheck-1, field: spec.nodeName}
+      node_2: {apiVersion: v1, kind: Pod, name: hdfs-datanode-rackcheck-2, field: spec.nodeName}
+    steps:
+      - check:
+          program: check_topology.sh
+          pod: hdfs-client-0
+          args:
+            - hdfs-datanode-rackcheck-0=/{{ vars.node_0 }}/rackcheck
+            - hdfs-datanode-rackcheck-1=/{{ vars.node_1 }}/rackcheck
+            - hdfs-datanode-rackcheck-2=/{{ vars.node_2 }}/rackcheck

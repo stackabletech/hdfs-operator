@@ -1,0 +1,166 @@
+# Walks the cluster through running -> stopped -> paused -> running, checking both the CR's own
+# conditions and what actually happened to the StatefulSets. Then deletes every object the operator
+# applied and requires each back, which is how a kind the operator applies but does not watch shows
+# up.
+#
+# Also checked: a file written through WebHDFS before the cluster stops has to read back after the
+# restart and after the sweep, and each time the namenodes have to form HA again with the datanode
+# in service (`webhdfs.py cluster`).
+#
+# The cluster is declared once and each transition is a `patch:` step, so what changes between
+# states is the only thing written down.
+dimensions:
+  # Newest only: it tests operator behaviour, which does not vary by version.
+  - hadoop_version: last
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: hdfs.yaml
+      - manifests: running-assert.yaml
+
+  # Mounts the discovery ConfigMap, which exists only once the operator has reconciled.
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  - id: write-file
+    needs: [test-runner]
+    timeout: 5m
+    steps:
+      - &check-cluster
+        check:
+          program: ../webhdfs.py
+          pod: test-runner-0
+          args: [cluster, "{{ dimensions.hadoop_version.version }}", "1", DISK]
+      - check:
+          program: ../webhdfs.py
+          pod: test-runner-0
+          args: [write, /cluster-operation/testdata.txt]
+
+  - id: stop-hdfs
+    needs: [write-file]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: hdfs.stackable.tech/v1alpha1
+          kind: HdfsCluster
+          metadata:
+            name: hdfs
+          spec:
+            clusterOperation:
+              stopped: true
+              reconciliationPaused: false
+      - manifests: stopped-assert.yaml
+
+  - id: pause-hdfs
+    needs: [stop-hdfs]
+    timeout: 10m
+    steps:
+      # Note `stopped: false` alongside the pause. That is the actual experiment: the CR now says
+      # "run", and the only reason the cluster must stay down is that reconciliation is paused.
+      - patch:
+          apiVersion: hdfs.stackable.tech/v1alpha1
+          kind: HdfsCluster
+          metadata:
+            name: hdfs
+          spec:
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: true
+      # Zero replicas is already true when this assertion is made, so without `remains:` it matches
+      # on the first poll and an operator that ignored `reconciliationPaused` would pass. Thirty
+      # seconds is comfortably longer than the operator's reconcile loop.
+      - manifests: paused-assert.yaml
+        remains: 30s
+
+  - id: restart-hdfs
+    needs: [pause-hdfs]
+    timeout: 15m
+    steps:
+      - patch:
+          apiVersion: hdfs.stackable.tech/v1alpha1
+          kind: HdfsCluster
+          metadata:
+            name: hdfs
+          spec:
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: false
+      - manifests: running-assert.yaml
+      - *check-cluster
+      - &read-file
+        check:
+          program: ../webhdfs.py
+          pod: test-runner-0
+          args: [read, /cluster-operation/testdata.txt]
+
+  # Deletes, a kind at a time, every object of the kinds named below that carries the operator's
+  # labels for hdfs and has the HdfsCluster as controller owner, and each has to come back within
+  # 30s with a new UID and that owner. Recreation needs a reconcile set off by the deletion itself,
+  # so this fails for any kind the operator applies but does not watch. The owner reference leaves
+  # out what another controller derives from the operator's objects.
+  #
+  # A reconcile re-applies every object, so one still running, or still due, when an object is
+  # deleted recreates it whether or not the operator watches its kind. Each deletion therefore starts
+  # from a quiet operator: every StatefulSet rolled out, then a pause longer than one reconcile. That
+  # wait is shell, because jig cannot assert "rolled out", which compares a StatefulSet's fields with
+  # each other.
+  #
+  # The kinds whose recreation sets off further reconciles go last, so every other kind is judged
+  # before any of that starts: a recreated ConfigMap makes the restarter roll the StatefulSets, a
+  # recreated StatefulSet brings new pods, and each StatefulSet status change is a reconcile.
+  #
+  # `owned-assert.yaml` names every object the sweep has to reach, so one that drops its labels or
+  # its owner fails before the sweep rather than leaving it unnoticed. A kind the operator starts
+  # applying is not deleted until it is added here.
+  - id: delete-owned-resources
+    needs: [restart-hdfs]
+    timeout: 20m
+    steps:
+      - manifests: owned-assert.yaml
+      - run: &settle >-
+          kubectl -n {{ namespace }} rollout status statefulset
+          -l app.kubernetes.io/instance=hdfs && sleep 5
+      - delete:
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata: &owned
+            labels:
+              app.kubernetes.io/instance: hdfs
+              app.kubernetes.io/managed-by: hdfs.stackable.tech_hdfs-controller
+            ownerReferences:
+              - apiVersion: hdfs.stackable.tech/v1alpha1
+                kind: HdfsCluster
+                name: hdfs
+                controller: true
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: rbac.authorization.k8s.io/v1, kind: RoleBinding, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: v1, kind: ServiceAccount, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: v1, kind: Service, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: v1, kind: ConfigMap, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: apps/v1, kind: StatefulSet, metadata: *owned}
+        recreated: 30s
+      - manifests: running-assert.yaml
+      - *check-cluster
+      - *read-file

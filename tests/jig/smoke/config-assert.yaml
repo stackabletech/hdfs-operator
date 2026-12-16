@@ -1,0 +1,56 @@
+{#- The values in the rolegroup ConfigMaps that the operator derives and nothing else in the case
+    reads back: the datanodes' data directories from `datanode_pvcs`, the HA and journal wiring from
+    the replica counts, the replication factor from `dfsReplication`, where the core-site
+    configOverride lands, and one log4j config per container, writing to that container's log
+    directory. The rest of each file is the operator's fixed defaults, which no claim of the case
+    depends on. That the journalnodes do not get the override is `check-journalnode-override` in
+    smoke.yaml. -#}
+{%- if dimensions.datanode_pvcs == "2hdd-1ssd" %}
+{%- set data_dir = "[DISK]/stackable/data/hdd/datanode,[DISK]/stackable/data/hdd-1/datanode,[SSD]/stackable/data/ssd/datanode" %}
+{%- else %}
+{%- set data_dir = "[DISK]/stackable/data/data/datanode" %}
+{%- endif %}
+{% for rolegroup in consts.rolegroup_config_maps -%}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdfs-{{ rolegroup.role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+  ownerReferences:
+    - apiVersion: hdfs.stackable.tech/v1alpha1
+      controller: true
+      kind: HdfsCluster
+      name: hdfs
+data:
+{%- if rolegroup.role != "journalnode" %}
+  core-site.xml:
+    $jig/xml:
+      configuration:
+        property[name=ipc.client.connect.max.retries.on.timeouts]:
+          value: "3"
+{%- endif %}
+  hdfs-site.xml:
+    $jig/xml:
+      configuration:
+{%- if rolegroup.role == "datanode" %}
+        property[name=dfs.datanode.data.dir]:
+          value: "{{ data_dir }}"
+{%- endif %}
+        property[name=dfs.ha.namenodes.hdfs]:
+          value: hdfs-namenode-default-0,hdfs-namenode-default-1
+        property[name=dfs.namenode.shared.edits.dir]:
+          value: qjournal://hdfs-journalnode-default-0.hdfs-journalnode-default.{{ namespace }}.svc.cluster.local:8485/hdfs
+        property[name=dfs.replication]:
+          value: "1"
+  security.properties:
+    $jig/lines:
+      - networkaddress.cache.negative.ttl=0
+      - networkaddress.cache.ttl=30
+{%- for container in rolegroup.containers %}
+  {{ container }}.log4j.properties:
+    $jig/lines:
+      - log4j.appender.FILE.File=/stackable/log/{{ container }}/{{ container }}.log4j.xml
+{%- endfor %}
+{% endfor -%}

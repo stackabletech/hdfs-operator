@@ -1,0 +1,59 @@
+# Checks that the log output of every HDFS container, init containers included, reaches a Vector
+# aggregator in the expected shape, for automatic and custom log configuration. The aggregator's
+# Vector config filters events per pod and container, and the python check asserts every one of
+# those counters moved.
+#
+# This is also the only HDFS case with a Vector agent, so it owns the sidecar assertions: the
+# `vector` container's env and resources in hdfs.yaml. The agent's `vector.yaml` is not compared:
+# a wrong source, input or endpoint stops events from arriving, which the aggregation check sees.
+# Transport settings such as compression, keepalive and buffers are not part of the claim.
+dimensions:
+  # Every version. No assertion names the version: what differs between them is
+  # the product's own log4j output, which the aggregator's parser either accepts or flags.
+  - hadoop_version
+  # ZooKeeper only holds the namenodes' failover lock here.
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-vector-aggregator
+    timeout: 10m
+    steps:
+      - helm:
+          release: hdfs-vector-aggregator
+          chart: vector
+          repo: https://helm.vector.dev
+          version: "0.58.0"
+          values: vector-aggregator-values.yaml
+      # `helm:` never waits, so this is the one deadline for the aggregator.
+      - manifests: vector-aggregator-assert.yaml
+
+  - id: log-config
+    steps:
+      - manifests: log-config.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-vector-aggregator, log-config, install-zookeeper]
+    timeout: 15m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: test-helper
+    timeout: 5m
+    steps:
+      - manifests: test-helper.yaml
+
+  - id: check-log-aggregation
+    needs: [install-hdfs, test-helper]
+    timeout: 5m
+    steps:
+      # An assertion, so it polls: a log line still has to be written, tailed, shipped and counted
+      # after the pods are ready.
+      - check:
+          program: test_log_aggregation.py
+          pod: hdfs-test-runner-0

@@ -1,0 +1,76 @@
+# Custom log configuration for the custom-log rolegroups, one ConfigMap per container. Each writes
+# log4j XML to a file that the Vector agent tails.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdfs-log-config
+data:
+  hdfs.log4j.properties: |
+    log4j.rootLogger=INFO, FILE
+    log4j.appender.FILE=org.apache.log4j.FileAppender
+    log4j.appender.FILE.File=/stackable/log/hdfs/hdfs.log4j.xml
+    log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdfs-zkfc-log-config
+data:
+  zkfc.log4j.properties: |
+    log4j.rootLogger=INFO, FILE
+    log4j.appender.FILE=org.apache.log4j.FileAppender
+    log4j.appender.FILE.File=/stackable/log/zkfc/zkfc.log4j.xml
+    log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdfs-format-namenodes-log-config
+data:
+  format-namenodes.log4j.properties: |
+    log4j.rootLogger=INFO, FILE
+    log4j.appender.FILE=org.apache.log4j.FileAppender
+    log4j.appender.FILE.File=/stackable/log/format-namenodes/format-namenodes.log4j.xml
+    log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdfs-format-zookeeper-log-config
+data:
+  format-zookeeper.log4j.properties: |
+    log4j.rootLogger=INFO, FILE
+    log4j.appender.FILE=org.apache.log4j.FileAppender
+    log4j.appender.FILE.File=/stackable/log/format-zookeeper/format-zookeeper.log4j.xml
+    log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdfs-wait-for-namenodes-log-config
+data:
+  wait-for-namenodes.log4j.properties: |
+    # Set the log level to DEBUG because if the NameNodes are already
+    # ready then nothing is logged at the INFO level.
+    log4j.rootLogger=DEBUG, FILE
+    log4j.appender.FILE=org.apache.log4j.FileAppender
+    log4j.appender.FILE.File=/stackable/log/wait-for-namenodes/wait-for-namenodes.log4j.xml
+    log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
+---
+# The operator reads the aggregator address from here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdfs-vector-aggregator-discovery
+data:
+  ADDRESS: http://hdfs-vector-aggregator:6123
+---
+# Deliberately malformed events, mounted into the automatic-log namenodes' vector container so the
+# agent tails them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prepared-logs
+data:
+  prepared-logs.log4j.xml:
+    $jig/fromFile: prepared-logs.log4j.xml

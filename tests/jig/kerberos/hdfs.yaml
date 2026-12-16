@@ -1,0 +1,86 @@
+---
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: hdfs
+spec:
+  image:
+    productVersion: "{{ dimensions.hadoop_version.version }}"
+{%- if dimensions.hadoop_version.custom_image %}
+    custom: "{{ dimensions.hadoop_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    zookeeperConfigMapName: hdfs-zk
+    dfsReplication: 1
+    authentication:
+      tlsSecretClass: tls
+      kerberos:
+        secretClass: kerberos-{{ namespace }}
+    authorization:
+      opa:
+        configMapName: opa
+        package: hdfs
+  nameNodes:
+    configOverrides:
+      core-site.xml:
+        # After all namenodes go at once, a deleted pod's name keeps resolving to its dead IP for up
+        # to ~30s. format-namenodes probes it with `hdfs haadmin -getServiceState`, the TCP connect
+        # black-holes, and the default 45 x 20s retry budget outlasts the case's deadlines.
+        ipc.client.connect.max.retries.on.timeouts: "3"
+    config:
+      # The discovery ConfigMap then publishes node addresses, so `check-http-auth` and the other
+      # clients go through the addresses clients outside Kubernetes use.
+      listenerClass: external-unstable
+      logging:
+        enableVectorAgent: false
+        containers:
+          hdfs:
+            console:
+              level: DEBUG
+            loggers:
+              ROOT:
+                level: INFO
+              tech.stackable.hadoop:
+                level: DEBUG
+    roleGroups:
+      default:
+        replicas: 2
+  dataNodes:
+    configOverrides:
+      core-site.xml:
+        # wait-for-namenodes runs the same haadmin probe as format-namenodes.
+        ipc.client.connect.max.retries.on.timeouts: "3"
+      hdfs-site.xml:
+        # The key Hadoop reads. The operator writes `dfs.encrypt.data.transfer.cipher.suite`, which
+        # nothing reads, so without this block data is encrypted by SASL DIGEST-MD5 and never
+        # through AES/CTR. hdfs_as.sh sets the same on the client, which has to ask for it.
+        dfs.encrypt.data.transfer.cipher.suites: AES/CTR/NoPadding
+    config:
+      listenerClass: external-unstable
+      requestedSecretLifetime: 2d
+      logging:
+        enableVectorAgent: false
+        containers:
+          hdfs:
+            console:
+              level: DEBUG
+            loggers:
+              ROOT:
+                level: INFO
+              # Names the crypto codec each encrypted block transfer gets, which is how
+              # `check-native-crypto` tells OpenSSL from the JCE fallback.
+              org.apache.hadoop.util.PerformanceAdvisory:
+                level: DEBUG
+    roleGroups:
+      default:
+        replicas: 2
+  journalNodes:
+    config:
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 3
+        config:
+          requestedSecretLifetime: 3d

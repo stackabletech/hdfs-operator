@@ -1,0 +1,313 @@
+# Logging configured through the CR.
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: test-hdfs-automatic-log
+spec:
+  image:
+    productVersion: "{{ dimensions.hadoop_version.version }}"
+{%- if dimensions.hadoop_version.custom_image %}
+    custom: "{{ dimensions.hadoop_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    vectorAggregatorConfigMapName: hdfs-vector-aggregator-discovery
+    zookeeperConfigMapName: test-hdfs-automatic-log-znode
+  nameNodes:
+    config:
+      resources:
+        cpu:
+          max: 250m
+          min: 50m
+    roleGroups:
+      default:
+        replicas: 2
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              hdfs:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              zkfc:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              vector:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              formatNameNodes:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              formatZooKeeper:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+        podOverrides:
+          spec:
+            containers:
+              - name: vector
+                volumeMounts:
+                  - name: prepared-logs
+                    mountPath: /stackable/log/prepared-logs
+            volumes:
+              - name: prepared-logs
+                configMap:
+                  name: prepared-logs
+  dataNodes:
+    config:
+      resources:
+        cpu:
+          max: 250m
+          min: 50m
+    roleGroups:
+      default:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              hdfs:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              vector:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              waitForNameNodes:
+                console:
+                  level: INFO
+                file:
+                  # Set the log level to DEBUG because if the NameNodes
+                  # are already ready then nothing is logged at the INFO
+                  # level.
+                  level: DEBUG
+                loggers:
+                  ROOT:
+                    level: DEBUG
+  journalNodes:
+    config:
+      resources:
+        cpu:
+          max: 250m
+          min: 50m
+    roleGroups:
+      default:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              hdfs:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              vector:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+---
+# Logging configured by ConfigMaps the test supplies, in log-config.yaml.
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: test-hdfs-custom-log
+spec:
+  image:
+    productVersion: "{{ dimensions.hadoop_version.version }}"
+{%- if dimensions.hadoop_version.custom_image %}
+    custom: "{{ dimensions.hadoop_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    vectorAggregatorConfigMapName: hdfs-vector-aggregator-discovery
+    zookeeperConfigMapName: test-hdfs-custom-log-znode
+  nameNodes:
+    config:
+      resources:
+        cpu:
+          max: 250m
+          min: 50m
+    roleGroups:
+      default:
+        replicas: 2
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              hdfs:
+                custom:
+                  configMap: hdfs-log-config
+              zkfc:
+                custom:
+                  configMap: hdfs-zkfc-log-config
+              formatNameNodes:
+                custom:
+                  configMap: hdfs-format-namenodes-log-config
+              formatZooKeeper:
+                custom:
+                  configMap: hdfs-format-zookeeper-log-config
+  dataNodes:
+    config:
+      resources:
+        cpu:
+          max: 250m
+          min: 50m
+    roleGroups:
+      default:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              hdfs:
+                custom:
+                  configMap: hdfs-log-config
+              waitForNameNodes:
+                custom:
+                  configMap: hdfs-wait-for-namenodes-log-config
+  journalNodes:
+    config:
+      resources:
+        cpu:
+          max: 250m
+          min: 50m
+    roleGroups:
+      default:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              hdfs:
+                custom:
+                  configMap: hdfs-log-config
+#
+# Readiness, and the Vector sidecar on each rolegroup.
+#
+# `check-log-aggregation` proves events arrive. It cannot see an env var that leaves the agent
+# healthy while shipping unattributable events, or the agent's resources, which nothing exercises.
+# `env`, `volumes` and `volumeMounts` are list-maps, matched by `name` and `mountPath`.
+{% for cluster in ["automatic-log", "custom-log"] %}
+{%- for row in [
+    {"role": "namenode", "replicas": 2, "containers": ["hdfs", "zkfc", "format-namenodes", "format-zookeeper"]},
+    {"role": "datanode", "replicas": 1, "containers": ["hdfs", "wait-for-namenodes"]},
+    {"role": "journalnode", "replicas": 1, "containers": ["hdfs"]},
+] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-{{ cluster }}-{{ row.role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      # What tells the two clusters apart. Both produce log events, so the aggregator counters pass
+      # for an operator that ignored `custom.configMap` and generated a config anyway. Automatic
+      # logging reads the generated log4j properties from the rolegroup's own ConfigMap.
+      volumes:
+{%- for container in row.containers %}
+        - name: {{ container }}-log-config
+          configMap:
+{%- if cluster == "custom-log" and container == "hdfs" %}
+            name: hdfs-log-config
+{%- elif cluster == "custom-log" %}
+            name: hdfs-{{ container }}-log-config
+{%- else %}
+            name: test-hdfs-{{ cluster }}-{{ row.role }}-default
+{%- endif %}
+{%- endfor %}
+      containers:
+        - name: vector
+          env:
+            # The sidecar finds the aggregator through the ConfigMap named in
+            # `vectorAggregatorConfigMapName`. Pointed at the wrong ConfigMap or key, vector starts,
+            # stays ready, and ships to nowhere.
+            - name: VECTOR_AGGREGATOR_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: hdfs-vector-aggregator-discovery
+                  key: ADDRESS
+            # What every event says it came from. The aggregator filters on the pod name, so a wrong
+            # value here passes `check-log-aggregation`.
+            - name: CLUSTER_NAME
+              value: test-hdfs-{{ cluster }}
+            - name: ROLE_NAME
+              value: {{ row.role }}
+            - name: ROLE_GROUP_NAME
+              value: default
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: LOG_DIR
+              value: /stackable/log
+            - name: DATA_DIR
+              value: /stackable/log/_vector-state
+            - name: VECTOR_CONFIG_YAML
+              value: /stackable/config/vector.yaml
+            - name: VECTOR_FILE_LOG_LEVEL
+              value: info
+            - name: VECTOR_LOG
+              value: info
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 250m
+              memory: 128Mi
+          volumeMounts:
+            - mountPath: /stackable/config/vector.yaml
+              name: hdfs-config
+              readOnly: true
+              subPath: vector.yaml
+            - mountPath: /stackable/log
+              name: log
+status:
+  readyReplicas: {{ row.replicas }}
+  replicas: {{ row.replicas }}
+{%- endfor %}
+{% endfor %}

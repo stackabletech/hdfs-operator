@@ -1,0 +1,22 @@
+{% for row in [{"role": "namenode", "replicas": 2}, {"role": "datanode", "replicas": 1}, {"role": "journalnode", "replicas": 1}] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hdfs-{{ row.role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: {{ row.replicas }}
+  replicas: {{ row.replicas }}
+{% endfor %}
+---
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: hdfs
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=Available]:
+    status: "True"

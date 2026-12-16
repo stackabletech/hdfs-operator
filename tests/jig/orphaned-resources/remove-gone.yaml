@@ -1,0 +1,60 @@
+# Everything the operator built for the removed rolegroup has to go, its `-metrics` Service
+# included.
+#
+# The rolegroup's `data` PersistentVolumeClaim stays behind. It comes from the StatefulSet's volume
+# claim templates, which Kubernetes retains by default, so it is not asserted either way.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-datanode-remove
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-hdfs-datanode-remove-0
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hdfs-datanode-remove
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-remove
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-remove-metrics
+  labels:
+    jig.stackable.tech/assertion: absent
+#
+# Also checked: the other rolegroup has to survive. "Everything is gone" passes just as well if the
+# operator tore down the whole cluster.
+#
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: match

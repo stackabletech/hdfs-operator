@@ -1,0 +1,46 @@
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: hdfs
+spec:
+  image:
+    productVersion: "{{ dimensions.hadoop_version.version }}"
+{%- if dimensions.hadoop_version.custom_image %}
+    custom: "{{ dimensions.hadoop_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    dfsReplication: 1
+    # The ZooKeeper cluster's own discovery ConfigMap, with no ZookeeperZnode.
+    zookeeperConfigMapName: hdfs-zk
+  nameNodes:
+    configOverrides:
+      core-site.xml:
+        # After all namenodes go at once, a deleted pod's name keeps resolving to its dead IP for up
+        # to ~30s. format-namenodes probes it with `hdfs haadmin -getServiceState`, the TCP connect
+        # black-holes, and the default 45 x 20s retry budget outlasts the case's deadlines.
+        ipc.client.connect.max.retries.on.timeouts: "3"
+    config:
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 2
+  dataNodes:
+    configOverrides:
+      core-site.xml:
+        # wait-for-namenodes runs the same haadmin probe as format-namenodes.
+        ipc.client.connect.max.retries.on.timeouts: "3"
+    config:
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+  journalNodes:
+    config:
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1

@@ -1,0 +1,12 @@
+{%- for statefulset in [["hdfs-zk-server-default", 1], ["hdfs-journalnode-default", 3], ["hdfs-namenode-default", 2], ["hdfs-datanode-default", 2]] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ statefulset[0] }}
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: {{ statefulset[1] }}
+  replicas: {{ statefulset[1] }}
+{%- endfor %}

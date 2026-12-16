@@ -1,0 +1,301 @@
+# HDFS with Kerberos from an in-namespace MIT KDC, OPA authorization, and wire encryption on RPC and
+# data transfer.
+#
+# The claims:
+# - Each user can do what the policy grants and is refused what it does not.
+# - Every web endpoint but the metrics refuses a request without a Kerberos ticket and accepts one
+#   with it, also on the addresses clients outside Kubernetes use.
+# - The datanodes encrypt block data with Hadoop's native OpenSSL AES/CTR codec.
+# - After every pod has been deleted, several times over, the namenodes form HA again and a file
+#   written before reads back.
+#
+# How it checks:
+# - A refusal has to be the OPA authorizer's. A check that passes on any failure would pass on a
+#   ticket the KDC never issued.
+# - bob writes `/developers/file-from-bob`, through the policy's `shortUser:` rule, so that rule is
+#   exercised.
+# - `check-native-crypto`, on the datanodes only. For AES/CTR, Hadoop picks OpensslAesCtrCryptoCodec
+#   when libcrypto loads and JceAesCtrCryptoCodec when it does not, saying which only at DEBUG. Both
+#   encrypt, so nothing else in the case can tell them apart.
+# - AES/CTR at all. The operator writes the cipher suite under a key Hadoop does not read, so block
+#   data is encrypted by SASL DIGEST-MD5 and never reaches the AES/CTR codec. The case sets the right
+#   key itself, on the datanodes in hdfs.yaml and on the client in hdfs_as.sh.
+# - The read-back compares contents, and the HA state is checked after every round of deletions.
+#
+# Every check runs in one long-lived client pod with a keytab for admin, alice and bob. Its image is
+# read from the datanode StatefulSet, so `--image hadoop_version=` reaches the client too.
+#
+# What tells each dimension's values apart:
+# - hadoop_version: every check runs that version's client against that version's cluster, and
+#   `check-native-crypto` reads that version's datanode logs. No check reads the version back.
+# - kerberos_realm: the policy names each principal with its realm, so an identity reaching OPA
+#   with any other realm fails every `allowed` check.
+dimensions:
+  - hadoop_version
+  - zookeeper_version: last
+  - kerberos_realm
+
+consts:
+  opa_version: "1.20.2"
+
+tasks:
+
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: ../krb5-kdc.yaml
+      - manifests: ../kerberos-secretclass.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-opa
+    timeout: 5m
+    steps:
+      - manifests: opa.yaml
+
+  - id: install-hdfs
+    needs: [install-kdc, install-zookeeper, install-opa]
+    timeout: 10m
+    steps:
+      - manifests: hdfs.yaml
+      - manifests: hdfs-assert.yaml
+
+  - id: hdfs-client
+    needs: [install-hdfs]
+    timeout: 5m
+    vars:
+      hadoop_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: hdfs-datanode-default
+        field: spec.template.spec.containers[name=datanode].image
+    steps:
+      - manifests: ../hdfs-client.yaml
+
+  # HTTP authentication, through SPNEGO. Without a ticket every web endpoint but `/prom` answers
+  # 401, and each refusal's control is the same server answering admin's ticket on `/jmx`, so a 401
+  # counts only while authentication works. `/jmx` because the standby namenode answers WebHDFS
+  # with 403 whoever asks. Checked on every role's pod address, and on the addresses
+  # clients outside Kubernetes get: the namenodes' from the discovery ConfigMap, and the datanode's
+  # from its Listener, which it registers with the namenodes, whose web UI links to it. Both are
+  # node addresses because hdfs.yaml puts the namenodes and datanodes on `external-unstable`.
+  # A program because jig's `http:` step cannot send a Kerberos ticket.
+  - id: check-http-auth
+    needs: [hdfs-client]
+    timeout: 5m
+    vars:
+      # The Listener is named after the listener volume's PersistentVolumeClaim, `<pod>-listener`.
+      datanode_listener:
+        apiVersion: listeners.stackable.tech/v1alpha1
+        kind: Listener
+        name: hdfs-datanode-default-0-listener
+        field: status.ingressAddresses[0].address
+      datanode_listener_port:
+        apiVersion: listeners.stackable.tech/v1alpha1
+        kind: Listener
+        name: hdfs-datanode-default-0-listener
+        field: status.ingressAddresses[0].ports.https
+    steps:
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-namenode-default-0.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", "/webhdfs/v1/?op=GETFILESTATUS&user.name=nn"]}
+        rejected: HTTP 401
+        control: {args: [admin, "hdfs-namenode-default-0.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-namenode-default-1.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", "/webhdfs/v1/?op=GETFILESTATUS&user.name=nn"]}
+        rejected: HTTP 401
+        control: {args: [admin, "hdfs-namenode-default-1.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /jmx]}
+      # namenode-0
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-namenode-default-0.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /jmx]}
+        rejected: HTTP 401
+        control: {args: [admin, "hdfs-namenode-default-0.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-namenode-default-0.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /conf]}
+        rejected: HTTP 401
+        control: {args: [admin, "hdfs-namenode-default-0.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-namenode-default-0.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /prom]}
+      # namenode-1
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-namenode-default-1.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /jmx]}
+        rejected: HTTP 401
+        control: {args: [admin, "hdfs-namenode-default-1.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-namenode-default-1.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /conf]}
+        rejected: HTTP 401
+        control: {args: [admin, "hdfs-namenode-default-1.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-namenode-default-1.hdfs-namenode-default.{{ namespace }}.svc.cluster.local:9871", /prom]}
+      # journalnode-0
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-journalnode-default-0.hdfs-journalnode-default.{{ namespace }}.svc.cluster.local:8481", /jmx]}
+        rejected: HTTP 401
+        control: {args: [admin, "hdfs-journalnode-default-0.hdfs-journalnode-default.{{ namespace }}.svc.cluster.local:8481", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-journalnode-default-0.hdfs-journalnode-default.{{ namespace }}.svc.cluster.local:8481", /conf]}
+        rejected: HTTP 401
+        control: {args: [admin, "hdfs-journalnode-default-0.hdfs-journalnode-default.{{ namespace }}.svc.cluster.local:8481", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-journalnode-default-0.hdfs-journalnode-default.{{ namespace }}.svc.cluster.local:8481", /prom]}
+      # datanode-0
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-datanode-default-0.hdfs-datanode-default.{{ namespace }}.svc.cluster.local:9865", /jmx]}
+        rejected: HTTP 401
+        control: {args: [admin, "hdfs-datanode-default-0.hdfs-datanode-default.{{ namespace }}.svc.cluster.local:9865", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-datanode-default-0.hdfs-datanode-default.{{ namespace }}.svc.cluster.local:9865", /conf]}
+        rejected: HTTP 401
+        control: {args: [admin, "hdfs-datanode-default-0.hdfs-datanode-default.{{ namespace }}.svc.cluster.local:9865", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "hdfs-datanode-default-0.hdfs-datanode-default.{{ namespace }}.svc.cluster.local:9865", /prom]}
+      # discovered namenode 0
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, discovered-namenode-0, /jmx]}
+        rejected: HTTP 401
+        control: {args: [admin, discovered-namenode-0, /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, discovered-namenode-0, /conf]}
+        rejected: HTTP 401
+        control: {args: [admin, discovered-namenode-0, /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, discovered-namenode-0, /prom]}
+      # discovered namenode 1
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, discovered-namenode-1, /jmx]}
+        rejected: HTTP 401
+        control: {args: [admin, discovered-namenode-1, /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, discovered-namenode-1, /conf]}
+        rejected: HTTP 401
+        control: {args: [admin, discovered-namenode-1, /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, discovered-namenode-1, /prom]}
+      # the datanode's listener
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "{{ vars.datanode_listener }}:{{ vars.datanode_listener_port }}", /jmx]}
+        rejected: HTTP 401
+        control: {args: [admin, "{{ vars.datanode_listener }}:{{ vars.datanode_listener_port }}", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "{{ vars.datanode_listener }}:{{ vars.datanode_listener_port }}", /conf]}
+        rejected: HTTP 401
+        control: {args: [admin, "{{ vars.datanode_listener }}:{{ vars.datanode_listener_port }}", /jmx]}
+      - check: {program: http_as.sh, pod: hdfs-client-0, args: [-, "{{ vars.datanode_listener }}:{{ vars.datanode_listener_port }}", /prom]}
+
+  - id: create-directories
+    needs: [hdfs-client]
+    timeout: 5m
+    steps:
+      # The only allowed check on `/` itself, which of the policy's resource rules only the recursive
+      # one grants.
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [admin, dfs, -ls, /]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [admin, dfs, -mkdir, -p, /alice, /bob, /developers, /developers-ro]}
+
+  # What the policy in opa.yaml grants, per user. admins: everything. developers (alice): rw on
+  # /developers, ro on /developers-ro. alice: rw on /alice. bob: rw on /bob, ro on /developers, and rw
+  # on the one file /developers/file-from-bob. Each refusal's control is the same request by a user
+  # the policy lets make it, so a refusal counts only while that user gets through.
+  - id: check-authorization
+    needs: [create-directories]
+    timeout: 10m
+    steps:
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [alice, dfs, -ls, /]}
+        rejected: OPA denied the request
+        control: {args: [admin, dfs, -ls, /]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [alice, dfs, -ls, /alice]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [alice, dfs, -ls, /bob]}
+        rejected: OPA denied the request
+        control: {args: [bob, dfs, -ls, /bob]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [alice, dfs, -ls, /developers]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [alice, dfs, -ls, /developers-ro]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [alice, dfs, -put, -f, /etc/hosts, /alice/]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [alice, dfs, -put, -f, /etc/hosts, /bob/]}
+        rejected: OPA denied the request
+        control: {args: [bob, dfs, -put, -f, /etc/hosts, /bob/]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [alice, dfs, -put, -f, /etc/hosts, /developers/]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [alice, dfs, -put, -f, /etc/hosts, /developers-ro/]}
+        rejected: OPA denied the request
+        control: {args: [admin, dfs, -put, -f, /etc/hosts, /developers-ro/]}
+
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [bob, dfs, -ls, /]}
+        rejected: OPA denied the request
+        control: {args: [admin, dfs, -ls, /]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [bob, dfs, -ls, /alice]}
+        rejected: OPA denied the request
+        control: {args: [alice, dfs, -ls, /alice]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [bob, dfs, -ls, /bob]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [bob, dfs, -ls, /developers]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [bob, dfs, -ls, /developers-ro]}
+        rejected: OPA denied the request
+        control: {args: [alice, dfs, -ls, /developers-ro]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [bob, dfs, -put, -f, /etc/hosts, /developers/]}
+        rejected: OPA denied the request
+        control: {args: [alice, dfs, -put, -f, /etc/hosts, /developers/]}
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [bob, dfs, -put, -f, -d, /etc/hosts, /developers/file-from-bob]}
+
+  # Needs a block written, which `check-authorization` does. Reads the logs of both datanodes, since
+  # the namenode picks which ones receive a block, so one of them may log no codec at all. Shell
+  # because no pod has kubectl, and jig has no assertion on a container's log.
+  - id: check-native-crypto
+    needs: [check-authorization]
+    timeout: 2m
+    steps:
+      - check: |
+          logs=$(for pod in hdfs-datanode-default-0 hdfs-datanode-default-1; do
+            kubectl logs -n {{ namespace }} "$pod" --container datanode
+          done)
+          grep -o 'Using crypto codec [^ ]*' <<<"$logs" | sort | uniq -c
+          grep -q 'Using crypto codec org.apache.hadoop.crypto.OpensslAesCtrCryptoCodec' <<<"$logs"
+          if grep -q 'Using crypto codec org.apache.hadoop.crypto.JceAesCtrCryptoCodec' <<<"$logs"; then
+            exit 1
+          fi
+
+  # Chaos monkey, as in `smoke`: pods deleted under the cluster, first some, then all of
+  # them repeatedly, ZooKeeper included. Each deletion has to be followed by a new pod, so the
+  # readiness that follows is not the old pods' status, and after each round the namenodes have to
+  # agree on one active and one standby.
+  #
+  # Pods on some providers stay Terminating for a long time. These deletions are graceful all the
+  # same, since `delete:` cannot force.
+  - id: chaos-monkey
+    needs: [check-native-crypto]
+    timeout: 60m
+    steps:
+      # The first pod of every role, so one of the two namenodes.
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-journalnode-default-0}}
+        recreated: 30s
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-namenode-default-0}}
+        recreated: 30s
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-datanode-default-0}}
+        recreated: 30s
+      - &ready
+        manifests: ready.yaml
+        timeout: 5m
+      - &check-ha
+        check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [admin, ha]}
+        timeout: 3m
+
+      # The last pod of every role.
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-journalnode-default-2}}
+        recreated: 30s
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-namenode-default-1}}
+        recreated: 30s
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-datanode-default-1}}
+        recreated: 30s
+      - *ready
+      - *check-ha
+
+      - delete: {apiVersion: v1, kind: Pod, metadata: {name: hdfs-zk-server-default-0}}
+        recreated: 30s
+      - *ready
+      - *check-ha
+
+      # Everything, three times, and each time again as soon as the pods are back. A StatefulSet
+      # recreates its second pod only once the first is ready, which took up to 115s on k3d.
+      - &delete-zookeeper
+        delete: {apiVersion: v1, kind: Pod, metadata: {labels: {app.kubernetes.io/name: zookeeper}}}
+        recreated: 30s
+      - &delete-hdfs
+        delete: {apiVersion: v1, kind: Pod, metadata: {labels: {app.kubernetes.io/name: hdfs}}}
+        recreated: 3m
+      - *delete-zookeeper
+      - *delete-hdfs
+      - *ready
+      - *check-ha
+
+      - *delete-zookeeper
+      - *delete-hdfs
+      - *delete-zookeeper
+      - *delete-hdfs
+      - *ready
+      - *check-ha
+
+      - *delete-zookeeper
+      - *delete-hdfs
+      - *delete-zookeeper
+      - *delete-hdfs
+      - *ready
+      - *check-ha
+
+      - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [admin, reads-back, /developers/hosts, /etc/hosts]}
+        timeout: 3m

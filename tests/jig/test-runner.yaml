@@ -1,0 +1,46 @@
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-runner
+  labels:
+    app: test-runner
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: test-runner
+  template:
+    metadata:
+      labels:
+        app: test-runner
+    spec:
+      containers:
+        - name: test-runner
+          image: {{ consts.testing_tools_image }}
+          command: ["sleep", "infinity"]
+          volumeMounts:
+            - name: hdfs-discovery
+              mountPath: /stackable/conf/hdfs
+          resources:
+            requests:
+              memory: 128Mi
+              cpu: 100m
+            limits:
+              memory: 128Mi
+              cpu: 500m
+      volumes:
+        # The HdfsCluster's discovery ConfigMap, as a client pod would mount it.
+        - name: hdfs-discovery
+          configMap:
+            name: hdfs
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-runner
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
