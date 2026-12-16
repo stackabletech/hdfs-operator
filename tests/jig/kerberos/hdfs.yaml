@@ -51,11 +51,6 @@ spec:
       core-site.xml:
         # wait-for-namenodes runs the same haadmin probe as format-namenodes.
         ipc.client.connect.max.retries.on.timeouts: "3"
-      hdfs-site.xml:
-        # The key Hadoop reads. The operator writes `dfs.encrypt.data.transfer.cipher.suite`, which
-        # nothing reads, so without this block data is encrypted by SASL DIGEST-MD5 and never
-        # through AES/CTR. hdfs_as.sh sets the same on the client, which has to ask for it.
-        dfs.encrypt.data.transfer.cipher.suites: AES/CTR/NoPadding
     config:
       listenerClass: external-unstable
       requestedSecretLifetime: 2d

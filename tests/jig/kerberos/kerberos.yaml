@@ -17,9 +17,9 @@
 # - `check-native-crypto`, on the datanodes only. For AES/CTR, Hadoop picks OpensslAesCtrCryptoCodec
 #   when libcrypto loads and JceAesCtrCryptoCodec when it does not, saying which only at DEBUG. Both
 #   encrypt, so nothing else in the case can tell them apart.
-# - AES/CTR at all. The operator writes the cipher suite under a key Hadoop does not read, so block
-#   data is encrypted by SASL DIGEST-MD5 and never reaches the AES/CTR codec. The case sets the right
-#   key itself, on the datanodes in hdfs.yaml and on the client in hdfs_as.sh.
+# - AES/CTR at all. Only the operator sets the cipher suite, in the datanodes' ConfigMap and in the
+#   discovery ConfigMap the client reads. If either lacks it, block data is encrypted by SASL
+#   DIGEST-MD5 alone, no codec is logged and `check-native-crypto` fails.
 # - The read-back compares contents, and the HA state is checked after every round of deletions.
 #
 # Every check runs in one long-lived client pod with a keytab for admin, alice and bob. Its image is

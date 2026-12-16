@@ -123,13 +123,16 @@ tasks:
   # recreated StatefulSet brings new pods, and each StatefulSet status change is a reconcile.
   #
   # `owned-assert.yaml` names every object the sweep has to reach, so one that drops its labels or
-  # its owner fails before the sweep rather than leaving it unnoticed. A kind the operator starts
-  # applying is not deleted until it is added here.
+  # its owner fails before the sweep rather than leaving it unnoticed. `check_owned_kinds.sh` covers
+  # the other direction: it asks the API server for every namespaced kind and fails on an owned
+  # object whose kind no `delete:` step below names, so a kind the operator starts applying has to
+  # be added here before the case passes again.
   - id: delete-owned-resources
     needs: [restart-hdfs]
     timeout: 20m
     steps:
       - manifests: owned-assert.yaml
+      - run: ./check_owned_kinds.sh "{{ namespace }}"
       - run: &settle >-
           kubectl -n {{ namespace }} rollout status statefulset
           -l app.kubernetes.io/instance=hdfs && sleep 5

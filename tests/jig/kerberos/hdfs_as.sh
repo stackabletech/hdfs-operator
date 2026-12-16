@@ -24,11 +24,6 @@ export KERBEROS_REALM=$realm
 export KRB5CCNAME=FILE:/tmp/krb5cc_$user
 kinit -kt /stackable/kerberos/keytab "$principal"
 
-# The discovery ConfigMap does not carry the key, see the datanodes' configOverrides in hdfs.yaml.
-hdfs() {
-  command hdfs "$1" -D dfs.encrypt.data.transfer.cipher.suites=AES/CTR/NoPadding "${@:2}"
-}
-
 case $expect in
   dfs)
     hdfs dfs "$@"

@@ -136,11 +136,22 @@ customConfig:
         .pod == "test-hdfs-automatic-log-namenode-default-0" &&
         .container == "format-zookeeper" &&
         .file == "container.stderr.log"
-    # No filter for namenode-1's format-zookeeper. The operator's
-    # `bash_capture_shell_helper` sends output to background `tee` processes and never waits for
-    # them, and on any pod but the first that script is a few lines and an exit, so the container
-    # can finish before either file gets a line. The other init containers run Hadoop commands
-    # that take seconds after their first lines.
+    # On namenode-1 the script is a few lines and an exit, so these hold only because the
+    # operator's capture helper waits for its `tee` processes before the container exits.
+    filteredAutomaticLogConfigNameNode1FormatZookeeperStdout:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-1" &&
+        .container == "format-zookeeper" &&
+        .file == "container.stdout.log"
+    filteredAutomaticLogConfigNameNode1FormatZookeeperStderr:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hdfs-automatic-log-namenode-default-1" &&
+        .container == "format-zookeeper" &&
+        .file == "container.stderr.log"
     filteredAutomaticLogConfigDataNode0:
       type: filter
       inputs: [validEvents]

@@ -1,9 +1,10 @@
 {#- What the operator derives from the HdfsCluster. The StatefulSets carry what the HdfsCluster
     configures (env and JVM overrides, podOverrides, the ListenerClass, the PVCs) and what nothing
     else in the case would notice being wrong (selector, pod labels, serviceName, podManagementPolicy,
-    resources, affinity, grace period, service account, fsGroup, enableServiceLinks). Container
-    scripts, probes and the ConfigMap volumes are left out: when one is wrong the pod does not
-    become ready, which `readyReplicas` already says. -#}
+    resources, affinity, grace period, service account, fsGroup, enableServiceLinks, the port each
+    probe connects to). Container scripts and the ConfigMap volumes are left out: when one is wrong
+    the pod does not become ready, which `readyReplicas` already says. A missing probe is not like
+    that: the pod becomes ready sooner, not never. -#}
 {%- set datanodes = dimensions.number_of_datanodes | int %}
 {%- for role in consts.roles %}
 ---
@@ -175,6 +176,12 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: namenode
+          livenessProbe:
+            tcpSocket:
+              port: http
+          readinessProbe:
+            tcpSocket:
+              port: rpc
           env:
             - name: COMMON_VAR
               value: group-value
@@ -323,6 +330,12 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: datanode
+          livenessProbe:
+            tcpSocket:
+              port: http
+          readinessProbe:
+            tcpSocket:
+              port: ipc
           env:
             - name: COMMON_VAR
               value: group-value
@@ -475,6 +488,12 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: journalnode
+          livenessProbe:
+            tcpSocket:
+              port: http
+          readinessProbe:
+            tcpSocket:
+              port: rpc
           env:
             - name: COMMON_VAR
               value: group-value
