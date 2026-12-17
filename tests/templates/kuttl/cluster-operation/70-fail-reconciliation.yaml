@@ -1,0 +1,18 @@
+---
+# An OPA discovery ConfigMap which does not exist lets every reconciliation fail in the dereference
+# step. The Pods keep running, because nothing is applied.
+#
+# The pause is only there to give the failed reconciliation a status change to assert on.
+apiVersion: kuttl.dev/v1beta1
+kind: TestStep
+metadata:
+  name: fail-reconciliation
+commands:
+  - script: |
+      kubectl -n "$NAMESPACE" patch hdfsclusters.hdfs.stackable.tech hdfs --type=merge --patch '
+        {
+          "spec": {
+            "clusterConfig": {"authorization": {"opa": {"configMapName": "missing-opa-config-map"}}},
+            "clusterOperation": {"stopped": false, "reconciliationPaused": true}
+          }
+        }'
