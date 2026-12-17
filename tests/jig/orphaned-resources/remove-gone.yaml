@@ -1,0 +1,55 @@
+# Everything the operator built for the removed rolegroup goes, its `-metrics` Service included.
+# Not its `data` PVC: Kubernetes retains a StatefulSet's volume claims by default.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-datanode-remove
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-hdfs-datanode-remove-0
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hdfs-datanode-remove
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-remove
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-remove-metrics
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+# The other rolegroup survives: "everything is gone" would also pass for an operator that tore down
+# the whole cluster.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: match

@@ -1,0 +1,35 @@
+# Every role serves async-profiler's `/prof` endpoint, and the flame graph it names holds samples of
+# the `/jmx` requests sent while the profiler ran. A 200 alone passes with a profiler that records
+# nothing: an idle namenode profiled for one second gives no samples on k3d.
+dimensions:
+  # Every version: each runs its own image's profiler.
+  - hadoop_version
+  - zookeeper_version: last
+
+tasks:
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  # A program: it follows the `Refresh` header to the flame graph and counts its samples. One step
+  # per role, so a role that cannot be profiled does not hide the others' result.
+  - id: run-profiler
+    needs: [test-runner]
+    timeout: 5m
+    steps:
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [namenode, "9870"]}
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [datanode, "9864"]}
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [journalnode, "8480"]}

@@ -1,0 +1,57 @@
+{#- `requestedSecretLifetime` as each role's TLS certificate lifetime: 1d is the namenodes' default,
+    2d is set on the datanode role, 3d on the journalnodes' role group. With TLS on, the liveness
+    probe uses `https`, since `http` is not served. -#}
+{%- for statefulset in [["hdfs-namenode-default", 2, "1d", "namenode"], ["hdfs-datanode-default", 2, "2d", "datanode"], ["hdfs-journalnode-default", 3, "3d", "journalnode"]] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ statefulset[0] }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      containers:
+        - name: {{ statefulset[3] }}
+          livenessProbe:
+            tcpSocket:
+              port: https
+      volumes[name=tls]:
+        ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              annotations:
+                secrets.stackable.tech/backend.autotls.cert.lifetime: {{ statefulset[2] }}
+status:
+  readyReplicas: {{ statefulset[1] }}
+  replicas: {{ statefulset[1] }}
+{%- endfor %}
+{#- Wire encryption as a client is told it (discovery ConfigMap) and as the datanodes answer: Hadoop
+    negotiates AES/CTR only when both sides set the cipher suite. -#}
+{%- for config_map in ["hdfs", "hdfs-datanode-default"] %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ config_map }}
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  core-site.xml:
+    $jig/xml:
+      configuration:
+        property[name=hadoop.security.authentication]:
+          value: kerberos
+        property[name=hadoop.rpc.protection]:
+          value: privacy
+  hdfs-site.xml:
+    $jig/xml:
+      configuration:
+        property[name=dfs.data.transfer.protection]:
+          value: privacy
+        property[name=dfs.encrypt.data.transfer]:
+          value: "true"
+        property[name=dfs.encrypt.data.transfer.cipher.suites]:
+          value: AES/CTR/NoPadding
+{%- endfor %}

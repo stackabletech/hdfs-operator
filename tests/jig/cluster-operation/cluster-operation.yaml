@@ -1,0 +1,146 @@
+# Walks the cluster through running -> stopped -> paused -> running, checking the CR's conditions
+# and the StatefulSets, then deletes every object the operator applied and requires each back. A
+# file written before the stop has to read back after the restart and after the sweep, each time
+# with HA formed again and the datanode in service.
+dimensions:
+  # Newest only: it tests operator behaviour, which does not vary by version.
+  - hadoop_version: last
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: hdfs.yaml
+      - manifests: running-assert.yaml
+
+  # Mounts the discovery ConfigMap, which exists only once the operator has reconciled.
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  - id: write-file
+    needs: [test-runner]
+    timeout: 5m
+    steps:
+      - &check-cluster
+        check:
+          program: ../webhdfs.py
+          pod: test-runner-0
+          args: [cluster, "{{ dimensions.hadoop_version.version }}", "1", DISK]
+      - check:
+          program: ../webhdfs.py
+          pod: test-runner-0
+          args: [write, /cluster-operation/testdata.txt]
+
+  - id: stop-hdfs
+    needs: [write-file]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: hdfs.stackable.tech/v1alpha1
+          kind: HdfsCluster
+          metadata:
+            name: hdfs
+          spec:
+            clusterOperation:
+              stopped: true
+              reconciliationPaused: false
+      - manifests: stopped-assert.yaml
+
+  - id: pause-hdfs
+    needs: [stop-hdfs]
+    timeout: 10m
+    steps:
+      # `stopped: false`, so only the pause keeps the cluster down.
+      - patch:
+          apiVersion: hdfs.stackable.tech/v1alpha1
+          kind: HdfsCluster
+          metadata:
+            name: hdfs
+          spec:
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: true
+      # Zero replicas already holds from the stop, so only `remains:` catches an operator that
+      # ignored the pause. 30s is longer than a reconcile.
+      - manifests: paused-assert.yaml
+        remains: 30s
+
+  - id: restart-hdfs
+    needs: [pause-hdfs]
+    timeout: 15m
+    steps:
+      - patch:
+          apiVersion: hdfs.stackable.tech/v1alpha1
+          kind: HdfsCluster
+          metadata:
+            name: hdfs
+          spec:
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: false
+      - manifests: running-assert.yaml
+      - *check-cluster
+      - &read-file
+        check:
+          program: ../webhdfs.py
+          pod: test-runner-0
+          args: [read, /cluster-operation/testdata.txt]
+
+  # Deletes every object of each kind that carries the operator's labels and the HdfsCluster as
+  # controller owner; each has to come back within 30s, so a kind the operator applies but does not
+  # watch fails. Each deletion starts from a quiet operator (rolled out, then a pause longer than a
+  # reconcile): an in-flight reconcile recreates an object whether or not its kind is watched.
+  # ConfigMaps and StatefulSets go last, since recreating them sets off further reconciles.
+  # owned-assert.yaml names every object the sweep has to reach, and check_owned_kinds.sh fails on
+  # an owned kind no `delete:` step below names.
+  - id: delete-owned-resources
+    needs: [restart-hdfs]
+    timeout: 20m
+    steps:
+      - manifests: owned-assert.yaml
+      - run: ./check_owned_kinds.sh "{{ namespace }}"
+      - run: &settle >-
+          kubectl -n {{ namespace }} rollout status statefulset
+          -l app.kubernetes.io/instance=hdfs && sleep 5
+      - delete:
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata: &owned
+            labels:
+              app.kubernetes.io/instance: hdfs
+              app.kubernetes.io/managed-by: hdfs.stackable.tech_hdfs-controller
+            ownerReferences:
+              - apiVersion: hdfs.stackable.tech/v1alpha1
+                kind: HdfsCluster
+                name: hdfs
+                controller: true
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: rbac.authorization.k8s.io/v1, kind: RoleBinding, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: v1, kind: ServiceAccount, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: v1, kind: Service, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: v1, kind: ConfigMap, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: apps/v1, kind: StatefulSet, metadata: *owned}
+        recreated: 30s
+      - manifests: running-assert.yaml
+      - *check-cluster
+      - *read-file

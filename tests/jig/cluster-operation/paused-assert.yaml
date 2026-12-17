@@ -1,0 +1,23 @@
+# The StatefulSets match stopped-assert.yaml on purpose: the CR says `stopped: false`, so "still
+# zero" is what tells a paused operator from one that ignored the pause.
+{% for role in ["namenode", "datanode", "journalnode"] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hdfs-{{ role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  replicas: 0
+{% endfor %}
+---
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: hdfs
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=ReconciliationPaused]:
+    status: "True"

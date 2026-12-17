@@ -1,0 +1,78 @@
+# Convention: snake_case for all keys, so Tera dot notation works (`dimensions.hadoop_version`).
+
+consts:
+  testing_tools_image: oci.stackable.tech/sdp/testing-tools:0.3.0-stackable0.0.0-dev
+  # A released KDC tag rather than the moving `-stackable0.0.0-dev` one.
+  krb5_image_tag: 1.21.1-stackable26.7.0
+  # The keytab of `stackable-secret-operator@<realm>`. kerberos-secretclass.yaml says how to make
+  # one.
+  secret_operator_keytabs:
+    CLUSTER.LOCAL: BQIAAABdAAEADUNMVVNURVIuTE9DQUwAGXN0YWNrYWJsZS1zZWNyZXQtb3BlcmF0b3IAAAABZAYWIgEAFAAgm8MCZ8B//XF1tH92GciD6/usWUNAmBTZnZQxLua2TkgAAAAB
+    PROD.MYCORP: BQIAAABbAAEAC1BST0QuTVlDT1JQABlzdGFja2FibGUtc2VjcmV0LW9wZXJhdG9yAAAAAWQZa0EBABQAIC/EnFNejq/K5lX6tX+B3/tkI13TCzkPB7d2ggCIEzE8AAAAAQ==
+
+dimensions:
+  # Keep in version order: `last` is positional, not semver.
+  hadoop_version:
+    type: image
+    values: ["3.4.3", "3.5.0"]
+    default: "3.5.0"
+
+  zookeeper_version:
+    type: image
+    values: ["3.9.5", "3.9.6"]
+    default: "3.9.6"
+
+  number_of_datanodes:
+    values: ["1", "2"]
+    default: "1"
+
+  # `default` is the operator's one `data` PVC, `2hdd-1ssd` two `Disk` PVCs and one `SSD` PVC.
+  datanode_pvcs:
+    values: ["default", "2hdd-1ssd"]
+    default: "default"
+
+  listener_class:
+    values: ["cluster-internal", "external-unstable"]
+    default: "cluster-internal"
+
+  # `PROD.MYCORP` differs from the cluster domain.
+  kerberos_realm:
+    values: ["CLUSTER.LOCAL", "PROD.MYCORP"]
+    default: "CLUSTER.LOCAL"
+
+presets:
+  # The newest Hadoop and ZooKeeper, two datanodes on three PVCs each, every ListenerClass and realm.
+  nightly:
+    set:
+      hadoop_version: last
+      zookeeper_version: last
+      number_of_datanodes: "2"
+      datanode_pvcs: 2hdd-1ssd
+  # The deprecated ZooKeeper, which HDFS only uses for the failover lock. Smoke on everything else
+  # newest. Drop the preset, the value and the 3.9.5 in smoke's `chaos-monkey` `if:` together once
+  # 3.9.5 leaves SDP.
+  zookeeper_deprecated:
+    cases: [smoke]
+    set:
+      zookeeper_version: "3.9.5"
+    others: last
+  smoke_latest:
+    cases:
+      - smoke
+    others: last
+  # No `openshift` preset: OpenShift is detected, so on an OpenShift cluster `nightly` is that run.
+
+namespace:
+  labels:
+    - name: pod-security.kubernetes.io/enforce
+      value: privileged
+      if: facts.cluster.openshift
+
+# As tests/release.yaml.
+operators:
+  commons: 0.0.0-dev
+  secret: 0.0.0-dev
+  listener: 0.0.0-dev
+  zookeeper: 0.0.0-dev
+  opa: 0.0.0-dev
+  hdfs: 0.0.0-dev

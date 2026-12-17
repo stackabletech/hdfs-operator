@@ -1,0 +1,52 @@
+# Removing a datanode rolegroup from an HdfsCluster removes everything the operator created for it
+# and leaves the other rolegroup alone.
+dimensions:
+  # Newest only: this tests the operator's rolegroup lifecycle, not HDFS.
+  - hadoop_version: last
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: remove-rolegroup
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      # A merge patch, so `null` deletes the rolegroup and nothing else in the CR changes.
+      - patch:
+          apiVersion: hdfs.stackable.tech/v1alpha1
+          kind: HdfsCluster
+          metadata:
+            name: test-hdfs
+          spec:
+            dataNodes:
+              roleGroups:
+                remove: null
+      - manifests: remove-gone.yaml
+
+  - id: replace-rolegroup
+    needs: [remove-rolegroup]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: hdfs.stackable.tech/v1alpha1
+          kind: HdfsCluster
+          metadata:
+            name: test-hdfs
+          spec:
+            dataNodes:
+              roleGroups:
+                default: null
+                newrolegroup:
+                  replicas: 1
+      - manifests: default-replaced.yaml

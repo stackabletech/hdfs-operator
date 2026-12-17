@@ -1,0 +1,623 @@
+{#- What the operator derives from the HdfsCluster: what it configures (env and JVM overrides,
+    podOverrides, the ListenerClass, the PVCs) and what nothing else in the case would notice being
+    wrong (selector, labels, serviceName, podManagementPolicy, resources, affinity, grace period,
+    service account, fsGroup, enableServiceLinks, each probe's port). The rest of the pod spec, the
+    container scripts, env, volumes and mounts, is not compared here or in `check-snapshots`: its
+    live form carries what the API server adds, which differs between clusters. -#}
+{%- set datanodes = dimensions.number_of_datanodes | int %}
+{%- for role in consts.roles %}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hdfs-{{ role.role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: {{ role.role }}
+    app.kubernetes.io/instance: hdfs
+    app.kubernetes.io/managed-by: hdfs.stackable.tech_hdfs-controller
+    app.kubernetes.io/name: hdfs
+    app.kubernetes.io/role-group: default
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: hdfs.stackable.tech/v1alpha1
+      controller: true
+      kind: HdfsCluster
+      name: hdfs
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+{%- for port in role.ports %}
+    - name: {{ port.name }}
+      port: {{ port.port }}
+      protocol: TCP
+{%- endfor %}
+  selector:
+    app.kubernetes.io/component: {{ role.role }}
+    app.kubernetes.io/instance: hdfs
+    app.kubernetes.io/name: hdfs
+    app.kubernetes.io/role-group: default
+---
+# What a Prometheus scrape config reads, which nothing else in the case would notice being wrong.
+apiVersion: v1
+kind: Service
+metadata:
+  name: hdfs-{{ role.role }}-default-metrics
+  annotations:
+    prometheus.io/path: /prom
+    prometheus.io/port: "{{ role.metrics }}"
+    prometheus.io/scheme: http
+    prometheus.io/scrape: "true"
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: {{ role.role }}
+    app.kubernetes.io/instance: hdfs
+    app.kubernetes.io/managed-by: hdfs.stackable.tech_hdfs-controller
+    app.kubernetes.io/name: hdfs
+    app.kubernetes.io/role-group: default
+    prometheus.io/scrape: "true"
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: hdfs.stackable.tech/v1alpha1
+      controller: true
+      kind: HdfsCluster
+      name: hdfs
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: metrics
+      port: {{ role.metrics }}
+      protocol: TCP
+    - name: jmx-metrics
+      port: {{ role.jmx }}
+      protocol: TCP
+  selector:
+    app.kubernetes.io/component: {{ role.role }}
+    app.kubernetes.io/instance: hdfs
+    app.kubernetes.io/name: hdfs
+    app.kubernetes.io/role-group: default
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: hdfs-{{ role.role }}
+  labels:
+    jig.stackable.tech/assertion: match
+  ownerReferences:
+    - apiVersion: hdfs.stackable.tech/v1alpha1
+      controller: true
+      kind: HdfsCluster
+      name: hdfs
+status:
+{%- if role.role == "namenode" %}
+  expectedPods: 2
+  currentHealthy: 2
+{%- elif role.role == "datanode" %}
+  expectedPods: {{ datanodes }}
+  currentHealthy: {{ datanodes }}
+{%- else %}
+  expectedPods: 1
+  currentHealthy: 1
+{%- endif %}
+  disruptionsAllowed: 1
+{%- endfor %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hdfs-namenode-default
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: namenode
+    app.kubernetes.io/instance: hdfs
+    app.kubernetes.io/managed-by: hdfs.stackable.tech_hdfs-controller
+    app.kubernetes.io/name: hdfs
+    app.kubernetes.io/role-group: default
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: hdfs.stackable.tech/v1alpha1
+      controller: true
+      kind: HdfsCluster
+      name: hdfs
+spec:
+  replicas: 2
+  # OrderedReady is what the chaos monkey's windows in smoke.yaml are sized for. The selector is
+  # immutable, so a change to it breaks an upgrade while a fresh install still passes.
+  podManagementPolicy: OrderedReady
+  serviceName: hdfs-namenode-default
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: namenode
+      app.kubernetes.io/instance: hdfs
+      app.kubernetes.io/name: hdfs
+      app.kubernetes.io/role-group: default
+      group: default
+      role: namenode
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: namenode
+        app.kubernetes.io/instance: hdfs
+        app.kubernetes.io/name: hdfs
+        app.kubernetes.io/role-group: default
+        group: default
+        role: namenode
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 1000
+      serviceAccountName: hdfs-serviceaccount
+      terminationGracePeriodSeconds: 900
+      affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 20
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: hdfs
+                    app.kubernetes.io/name: hdfs
+                topologyKey: kubernetes.io/hostname
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 70
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: namenode
+                    app.kubernetes.io/instance: hdfs
+                    app.kubernetes.io/name: hdfs
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: namenode
+          livenessProbe:
+            tcpSocket:
+              port: http
+          readinessProbe:
+            tcpSocket:
+              port: rpc
+          env:
+            - name: COMMON_VAR
+              value: group-value
+            - name: GROUP_VAR
+              value: group-value
+            - name: ROLE_VAR
+              value: role-value
+            # jvmArgumentOverrides: -Xms819m removed, -Xmx.* removed by pattern, -javaagent kept
+            # because a pattern matches the whole argument, and the role group's two added last.
+            - name: HDFS_NAMENODE_OPTS
+              value: -Djava.security.properties=/stackable/config/namenode/security.properties -javaagent:/stackable/jmx/jmx_prometheus_javaagent.jar=8183:/stackable/jmx/namenode.yaml -Xms820m -Xmx820m
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+        # envOverrides reach every container of the role, init containers included.
+        - name: zkfc
+          env:
+            - name: COMMON_VAR
+              value: group-value
+            - name: GROUP_VAR
+              value: group-value
+            - name: ROLE_VAR
+              value: role-value
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: 400m
+              memory: 512Mi
+      initContainers:
+        - name: format-namenodes
+          env:
+            - name: COMMON_VAR
+              value: group-value
+            - name: GROUP_VAR
+              value: group-value
+            - name: ROLE_VAR
+              value: role-value
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+        - name: format-zookeeper
+          env:
+            - name: COMMON_VAR
+              value: group-value
+            - name: GROUP_VAR
+              value: group-value
+            - name: ROLE_VAR
+              value: role-value
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        resources:
+          requests:
+            storage: 2Gi
+    - metadata:
+        name: listener
+        annotations:
+          listeners.stackable.tech/listener-class: {{ dimensions.listener_class }}
+      spec:
+        storageClassName: listeners.stackable.tech
+status:
+  readyReplicas: 2
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: datanode
+    app.kubernetes.io/instance: hdfs
+    app.kubernetes.io/managed-by: hdfs.stackable.tech_hdfs-controller
+    app.kubernetes.io/name: hdfs
+    app.kubernetes.io/role-group: default
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: hdfs.stackable.tech/v1alpha1
+      controller: true
+      kind: HdfsCluster
+      name: hdfs
+spec:
+  replicas: {{ datanodes }}
+  podManagementPolicy: OrderedReady
+  serviceName: hdfs-datanode-default
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: datanode
+      app.kubernetes.io/instance: hdfs
+      app.kubernetes.io/name: hdfs
+      app.kubernetes.io/role-group: default
+      group: default
+      role: datanode
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: datanode
+        app.kubernetes.io/instance: hdfs
+        app.kubernetes.io/name: hdfs
+        app.kubernetes.io/role-group: default
+        group: default
+        role: datanode
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 1000
+      serviceAccountName: hdfs-serviceaccount
+      terminationGracePeriodSeconds: 1800
+      affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 20
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: hdfs
+                    app.kubernetes.io/name: hdfs
+                topologyKey: kubernetes.io/hostname
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 70
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: datanode
+                    app.kubernetes.io/instance: hdfs
+                    app.kubernetes.io/name: hdfs
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: datanode
+          livenessProbe:
+            tcpSocket:
+              port: http
+          readinessProbe:
+            tcpSocket:
+              port: ipc
+          env:
+            - name: COMMON_VAR
+              value: group-value
+            - name: GROUP_VAR
+              value: group-value
+            - name: ROLE_VAR
+              value: role-value
+            # 80% of the 512Mi memory limit.
+            - name: HDFS_DATANODE_OPTS
+              value: -Xms409m -Xmx409m -Djava.security.properties=/stackable/config/datanode/security.properties -javaagent:/stackable/jmx/jmx_prometheus_javaagent.jar=8082:/stackable/jmx/datanode.yaml
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: 400m
+              memory: 512Mi
+          volumeMounts:
+{%- if dimensions.datanode_pvcs == "2hdd-1ssd" %}
+            - name: hdd
+              mountPath: /stackable/data/hdd
+            - name: hdd-1
+              mountPath: /stackable/data/hdd-1
+            - name: ssd
+              mountPath: /stackable/data/ssd
+{%- else %}
+            - name: data
+              mountPath: /stackable/data/data
+{%- endif %}
+      initContainers:
+        - name: wait-for-namenodes
+          env:
+            - name: COMMON_VAR
+              value: group-value
+            - name: GROUP_VAR
+              value: group-value
+            - name: ROLE_VAR
+              value: role-value
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: 400m
+              memory: 512Mi
+      volumes:
+        - name: listener
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  listeners.stackable.tech/listener-class: {{ dimensions.listener_class }}
+              spec:
+                storageClassName: listeners.stackable.tech
+  volumeClaimTemplates:
+{%- if dimensions.datanode_pvcs == "2hdd-1ssd" %}
+    - metadata:
+        name: hdd
+      spec:
+        resources:
+          requests:
+            storage: 2Gi
+    - metadata:
+        name: hdd-1
+      spec:
+        resources:
+          requests:
+            storage: 2Gi
+    - metadata:
+        name: ssd
+      spec:
+        resources:
+          requests:
+            storage: 1Gi
+{%- else %}
+    - metadata:
+        name: data
+      spec:
+        resources:
+          requests:
+            storage: 10Gi
+{%- endif %}
+status:
+  readyReplicas: {{ datanodes }}
+  replicas: {{ datanodes }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hdfs-journalnode-default
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: journalnode
+    app.kubernetes.io/instance: hdfs
+    app.kubernetes.io/managed-by: hdfs.stackable.tech_hdfs-controller
+    app.kubernetes.io/name: hdfs
+    app.kubernetes.io/role-group: default
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: hdfs.stackable.tech/v1alpha1
+      controller: true
+      kind: HdfsCluster
+      name: hdfs
+spec:
+  replicas: 1
+  podManagementPolicy: OrderedReady
+  serviceName: hdfs-journalnode-default
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: journalnode
+      app.kubernetes.io/instance: hdfs
+      app.kubernetes.io/name: hdfs
+      app.kubernetes.io/role-group: default
+      group: default
+      role: journalnode
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: journalnode
+        app.kubernetes.io/instance: hdfs
+        app.kubernetes.io/name: hdfs
+        app.kubernetes.io/role-group: default
+        group: default
+        role: journalnode
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 1000
+      serviceAccountName: hdfs-serviceaccount
+      terminationGracePeriodSeconds: 900
+      affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 20
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: hdfs
+                    app.kubernetes.io/name: hdfs
+                topologyKey: kubernetes.io/hostname
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 70
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: journalnode
+                    app.kubernetes.io/instance: hdfs
+                    app.kubernetes.io/name: hdfs
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: journalnode
+          livenessProbe:
+            tcpSocket:
+              port: http
+          readinessProbe:
+            tcpSocket:
+              port: rpc
+          env:
+            - name: COMMON_VAR
+              value: group-value
+            - name: GROUP_VAR
+              value: group-value
+            - name: ROLE_VAR
+              value: role-value
+            - name: HDFS_JOURNALNODE_OPTS
+              value: -Xms409m -Xmx409m -Djava.security.properties=/stackable/config/journalnode/security.properties -javaagent:/stackable/jmx/jmx_prometheus_javaagent.jar=8081:/stackable/jmx/journalnode.yaml
+          # podOverrides: the cpu values, and a port whose name has a dash
+          # (stackabletech/hdfs-operator#514), merged with the operator's two.
+          ports:
+            - name: rpc
+              containerPort: 8485
+              protocol: TCP
+            - name: http
+              containerPort: 8480
+              protocol: TCP
+            - name: dashed-port
+              containerPort: 1234
+              protocol: TCP
+          resources:
+            limits:
+              cpu: 410m
+              memory: 512Mi
+            requests:
+              cpu: 110m
+              memory: 512Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        resources:
+          requests:
+            storage: 1Gi
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hdfs-serviceaccount
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: hdfs
+    app.kubernetes.io/managed-by: hdfs.stackable.tech_hdfs-controller
+    app.kubernetes.io/name: hdfs
+  ownerReferences:
+    - apiVersion: hdfs.stackable.tech/v1alpha1
+      controller: true
+      kind: HdfsCluster
+      name: hdfs
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hdfs-rolebinding
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: hdfs
+    app.kubernetes.io/managed-by: hdfs.stackable.tech_hdfs-controller
+    app.kubernetes.io/name: hdfs
+  ownerReferences:
+    - apiVersion: hdfs.stackable.tech/v1alpha1
+      controller: true
+      kind: HdfsCluster
+      name: hdfs
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hdfs-clusterrole
+subjects:
+  - kind: ServiceAccount
+    name: hdfs-serviceaccount
+{%- for i in range(end=datanodes) %}
+{%- if dimensions.datanode_pvcs == "2hdd-1ssd" %}
+{%- for pvc in [["hdd", "2Gi"], ["hdd-1", "2Gi"], ["ssd", "1Gi"]] %}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ pvc[0] }}-hdfs-datanode-default-{{ i }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: {{ pvc[1] }}
+status:
+  accessModes: [ReadWriteOnce]
+  phase: Bound
+{%- endfor %}
+---
+# The `data` PVC is replaced, not added to, which the positional volumeClaimTemplates match above
+# would not catch.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-hdfs-datanode-default-{{ i }}
+  labels:
+    jig.stackable.tech/assertion: absent
+{%- else %}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-hdfs-datanode-default-{{ i }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: 10Gi
+status:
+  accessModes: [ReadWriteOnce]
+  phase: Bound
+{%- endif %}
+{%- endfor %}
+---
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: hdfs
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=Available]:
+    status: "True"

@@ -1,0 +1,53 @@
+# Every HDFS container's log output, init containers included, reaches a Vector aggregator, per pod
+# and container, for automatic and custom log configuration. A custom-log event counts only from the
+# file the supplied ConfigMap names. The agent's `vector.yaml` is not compared: the operator writes
+# the vendored `product_logging/vector.yaml` verbatim, so a snapshot would only duplicate it. Its VRL
+# is exercised by `vector-test.yaml` (`./test-vector.sh`); this case covers the wiring.
+dimensions:
+  # Every version: the log files are written by the image's own log4j.
+  - hadoop_version
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-vector-aggregator
+    timeout: 10m
+    steps:
+      - helm:
+          release: hdfs-vector-aggregator
+          chart: vector
+          repo: https://helm.vector.dev
+          version: "0.58.0"
+          values: vector-aggregator-values.yaml
+      # `helm:` never waits, so this is the one deadline for the aggregator.
+      - manifests: vector-aggregator-assert.yaml
+
+  - id: log-config
+    steps:
+      - manifests: log-config.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-vector-aggregator, log-config, install-zookeeper]
+    timeout: 15m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: test-helper
+    timeout: 5m
+    steps:
+      - manifests: test-helper.yaml
+
+  - id: check-log-aggregation
+    needs: [install-hdfs, test-helper]
+    timeout: 5m
+    steps:
+      # Polled: a log line still has to be written, tailed, shipped and counted after the pods are
+      # ready.
+      - check:
+          program: test_log_aggregation.py
+          pod: hdfs-test-runner-0

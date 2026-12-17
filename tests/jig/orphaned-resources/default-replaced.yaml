@@ -1,0 +1,67 @@
+# The new rolegroup's objects are there, including its `-metrics` Service, and the default
+# rolegroup's objects are gone, its `-metrics` Service included.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-datanode-newrolegroup
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hdfs-datanode-newrolegroup
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-newrolegroup
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-newrolegroup-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-hdfs-datanode-default-0
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-default-metrics
+  labels:
+    jig.stackable.tech/assertion: absent

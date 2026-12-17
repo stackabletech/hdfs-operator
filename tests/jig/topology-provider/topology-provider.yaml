@@ -1,0 +1,59 @@
+# Stackable's topology provider places each datanode of a Kerberized HDFS in a rack from its node's
+# hostname label and its rolegroup label, and the namenode reports every datanode in service in the
+# rack its own pod gives. A single matching `Rack:` line would pass with one datanode of three placed.
+#
+# The node's hostname is read as `spec.nodeName`, which equals the `kubernetes.io/hostname` label on
+# k3d and kind but not on every cluster. On a one-node cluster every datanode shares a rack, so a
+# provider reading the wrong node's label would still pass there.
+#
+# Every dimension is pinned to last: nothing here depends on the version or the realm.
+dimensions:
+  - hadoop_version: last
+  - zookeeper_version: last
+  - kerberos_realm: last
+
+tasks:
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: ../krb5-kdc.yaml
+      - manifests: ../kerberos-secretclass.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-kdc, install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: hdfs-client
+    needs: [install-hdfs]
+    timeout: 5m
+    vars:
+      hadoop_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: hdfs-datanode-rackcheck
+        field: spec.template.spec.containers[name=datanode].image
+    steps:
+      - manifests: ../hdfs-client.yaml
+
+  - id: check-topology
+    needs: [hdfs-client]
+    timeout: 5m
+    vars:
+      node_0: {apiVersion: v1, kind: Pod, name: hdfs-datanode-rackcheck-0, field: spec.nodeName}
+      node_1: {apiVersion: v1, kind: Pod, name: hdfs-datanode-rackcheck-1, field: spec.nodeName}
+      node_2: {apiVersion: v1, kind: Pod, name: hdfs-datanode-rackcheck-2, field: spec.nodeName}
+    steps:
+      - check:
+          program: check_topology.sh
+          pod: hdfs-client-0
+          args:
+            - hdfs-datanode-rackcheck-0=/{{ vars.node_0 }}/rackcheck
+            - hdfs-datanode-rackcheck-1=/{{ vars.node_1 }}/rackcheck
+            - hdfs-datanode-rackcheck-2=/{{ vars.node_2 }}/rackcheck

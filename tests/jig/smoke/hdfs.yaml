@@ -1,0 +1,126 @@
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: hdfs-znode
+spec:
+  clusterRef:
+    name: hdfs-zk
+---
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: hdfs
+spec:
+  image:
+    productVersion: "{{ dimensions.hadoop_version.version }}"
+{%- if dimensions.hadoop_version.custom_image %}
+    custom: "{{ dimensions.hadoop_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    zookeeperConfigMapName: hdfs-znode
+    dfsReplication: 1
+  nameNodes:
+    configOverrides:
+      core-site.xml:
+        # After all namenodes go at once, a deleted pod's name keeps resolving to its dead IP for up
+        # to ~30s. format-namenodes probes it with `hdfs haadmin -getServiceState`, the TCP connect
+        # black-holes, and the default 45 x 20s retry budget outlasts the case's deadlines.
+        ipc.client.connect.max.retries.on.timeouts: "3"
+    # Three env vars covering the three cases the StatefulSet assertions distinguish: overridden by
+    # the role group, set only at role level, set only at group level.
+    envOverrides:
+      COMMON_VAR: role-value
+      ROLE_VAR: role-value
+    config:
+      listenerClass: {{ dimensions.listener_class }}
+      logging:
+        enableVectorAgent: false
+    jvmArgumentOverrides:
+      remove:
+        - -Xms819m
+      removeRegex:
+        - -Xmx.*
+        # Matches only the whole argument, so `-javaagent:...` stays.
+        - -javaagent
+    roleGroups:
+      default:
+        replicas: 2
+        envOverrides:
+          COMMON_VAR: group-value
+          GROUP_VAR: group-value
+        jvmArgumentOverrides:
+          add:
+            - -Xms820m
+            - -Xmx820m
+  dataNodes:
+    configOverrides:
+      core-site.xml:
+        # wait-for-namenodes runs the same haadmin probe as format-namenodes.
+        ipc.client.connect.max.retries.on.timeouts: "3"
+    envOverrides:
+      COMMON_VAR: role-value
+      ROLE_VAR: role-value
+    config:
+      listenerClass: {{ dimensions.listener_class }}
+      logging:
+        enableVectorAgent: false
+      # Off for the whole role, as the usage guide shows it.
+      containerdebug:
+        enabled: false
+{%- if dimensions.datanode_pvcs == "2hdd-1ssd" %}
+      resources:
+        storage:
+          # Replaces the default `data` PVC rather than adding to it.
+          data:
+            count: 0
+          hdd:
+            capacity: 2Gi
+            count: 2
+            hdfsStorageType: Disk
+          ssd:
+            capacity: 1Gi
+            count: 1
+            hdfsStorageType: SSD
+{%- endif %}
+    roleGroups:
+      default:
+        replicas: {{ dimensions.number_of_datanodes }}
+        envOverrides:
+          COMMON_VAR: group-value
+          GROUP_VAR: group-value
+  journalNodes:
+    envOverrides:
+      COMMON_VAR: role-value
+      ROLE_VAR: role-value
+    config:
+      logging:
+        enableVectorAgent: false
+      # Off for the role, back on in the role group, which keeps the role's interval: the two fields
+      # merge one by one rather than the role group's block replacing the role's.
+      containerdebug:
+        enabled: false
+        interval: 10s
+    roleGroups:
+      default:
+        replicas: 1
+        config:
+          containerdebug:
+            enabled: true
+        envOverrides:
+          COMMON_VAR: group-value
+          GROUP_VAR: group-value
+        podOverrides:
+          spec:
+            containers:
+              - name: journalnode
+                resources:
+                  requests:
+                    cpu: 110m
+                  limits:
+                    cpu: 410m
+                ports:
+                  # A port name with a dash, stackabletech/hdfs-operator#514.
+                  - name: dashed-port
+                    containerPort: 1234

@@ -1,0 +1,146 @@
+# Two datanode rolegroups. `remove` is the one `remove-rolegroup` deletes, and `default` the control
+# that has to survive it until `replace-rolegroup` swaps it for `newrolegroup`.
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: test-hdfs
+spec:
+  image:
+    productVersion: "{{ dimensions.hadoop_version.version }}"
+{%- if dimensions.hadoop_version.custom_image %}
+    custom: "{{ dimensions.hadoop_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    dfsReplication: 1
+    zookeeperConfigMapName: test-znode
+  # One minute rather than the roles' defaults, so the pods of a removed rolegroup and the namespace
+  # at teardown go within the task and cleanup deadlines (stackabletech/hdfs-operator#862).
+  nameNodes:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 2
+  dataNodes:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+      remove:
+        replicas: 1
+  journalNodes:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-namenode-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 2
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-journalnode-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hdfs-datanode-remove
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+# Every object remove-gone.yaml and default-replaced.yaml later assert absent exists first, so
+# their absence shows the operator deleted them and not that they were never there.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-hdfs-datanode-default-0
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  phase: Running
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-default
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-default-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-hdfs-datanode-remove-0
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  phase: Running
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hdfs-datanode-remove
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-remove
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hdfs-datanode-remove-metrics
+  labels:
+    jig.stackable.tech/assertion: match

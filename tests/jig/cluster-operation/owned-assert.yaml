@@ -1,0 +1,31 @@
+# Every object the delete-owned-resources sweep has to reach. Asserted first because a `delete:`
+# step only fails when it matches nothing, so an object that lost its labels or owner would slip by.
+{%- set owned = [
+    {"apiVersion": "apps/v1", "kind": "StatefulSet", "names": ["hdfs-namenode-default", "hdfs-datanode-default", "hdfs-journalnode-default"]},
+    {"apiVersion": "v1", "kind": "ServiceAccount", "names": ["hdfs-serviceaccount"]},
+    {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "names": ["hdfs-rolebinding"]},
+    {"apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "names": ["hdfs-namenode", "hdfs-datanode", "hdfs-journalnode"]},
+    {"apiVersion": "v1", "kind": "ConfigMap", "names": ["hdfs", "hdfs-namenode-default", "hdfs-datanode-default", "hdfs-journalnode-default"]},
+    {"apiVersion": "v1", "kind": "Service", "names": [
+        "hdfs-namenode-default", "hdfs-namenode-default-metrics",
+        "hdfs-datanode-default", "hdfs-datanode-default-metrics",
+        "hdfs-journalnode-default", "hdfs-journalnode-default-metrics"]},
+] %}
+{%- for group in owned %}
+{%- for name in group.names %}
+---
+apiVersion: {{ group.apiVersion }}
+kind: {{ group.kind }}
+metadata:
+  name: {{ name }}
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: hdfs
+    app.kubernetes.io/managed-by: hdfs.stackable.tech_hdfs-controller
+  ownerReferences:
+    - apiVersion: hdfs.stackable.tech/v1alpha1
+      controller: true
+      kind: HdfsCluster
+      name: hdfs
+{%- endfor %}
+{%- endfor %}
