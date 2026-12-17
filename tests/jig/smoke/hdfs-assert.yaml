@@ -1,10 +1,9 @@
-{#- What the operator derives from the HdfsCluster. The StatefulSets carry what the HdfsCluster
-    configures (env and JVM overrides, podOverrides, the ListenerClass, the PVCs) and what nothing
-    else in the case would notice being wrong (selector, pod labels, serviceName, podManagementPolicy,
-    resources, affinity, grace period, service account, fsGroup, enableServiceLinks, the port each
-    probe connects to). Container scripts and the ConfigMap volumes are left out: when one is wrong
-    the pod does not become ready, which `readyReplicas` already says. A missing probe is not like
-    that: the pod becomes ready sooner, not never. -#}
+{#- What the operator derives from the HdfsCluster: what it configures (env and JVM overrides,
+    podOverrides, the ListenerClass, the PVCs) and what nothing else in the case would notice being
+    wrong (selector, labels, serviceName, podManagementPolicy, resources, affinity, grace period,
+    service account, fsGroup, enableServiceLinks, each probe's port). Container scripts and ConfigMap
+    volumes are left out: a wrong one keeps the pod from becoming ready, where a missing probe makes
+    it ready sooner. -#}
 {%- set datanodes = dimensions.number_of_datanodes | int %}
 {%- for role in consts.roles %}
 ---
@@ -41,8 +40,7 @@ spec:
     app.kubernetes.io/name: hdfs
     app.kubernetes.io/role-group: default
 ---
-# What a Prometheus scrape config reads. Nothing else in the case would notice these annotations
-# being wrong.
+# What a Prometheus scrape config reads, which nothing else in the case would notice being wrong.
 apiVersion: v1
 kind: Service
 metadata:
@@ -588,8 +586,8 @@ status:
   phase: Bound
 {%- endfor %}
 ---
-# The `data` PVC is replaced, not added to. The positional volumeClaimTemplates match above would
-# pass with it still there.
+# The `data` PVC is replaced, not added to, which the positional volumeClaimTemplates match above
+# would not catch.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -614,7 +612,6 @@ status:
 {%- endif %}
 {%- endfor %}
 ---
-# The operator's own claim, beside the observations above.
 apiVersion: hdfs.stackable.tech/v1alpha1
 kind: HdfsCluster
 metadata:

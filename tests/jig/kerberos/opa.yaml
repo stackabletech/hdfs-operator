@@ -1,6 +1,5 @@
-{#- The policy the hdfs-operator documentation points to as the representative one, with
-    the principals of one client pod. The rule letting bob write `/developers/file-from-bob` is only the
-    `shortUser:` one, so that writing it proves the short name reaches OPA. -#}
+{#- The representative policy from the hdfs-operator documentation, with the client pod's
+    principals. Only the `shortUser:` rule lets bob write `/developers/file-from-bob`. -#}
 {%- set client = "hdfs-client." ~ namespace ~ ".svc.cluster.local@" ~ dimensions.kerberos_realm %}
 ---
 apiVersion: opa.stackable.tech/v1alpha1

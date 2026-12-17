@@ -1,21 +1,12 @@
-# A Kerberized HDFS whose datanodes are placed in racks by Stackable's topology provider, from their
-# node's hostname label and their own rolegroup label.
-#
-# Also checked: every datanode has to be in service in the rack its own pod's labels give, as the
-# namenode reports it. One line of `dfsadmin -printTopology` matching `Rack: /.*/rackcheck` would
-# hold when a single datanode of the three got a rack, and for any hostname.
+# Stackable's topology provider places each datanode of a Kerberized HDFS in a rack from its node's
+# hostname label and its rolegroup label, and the namenode reports every datanode in service in the
+# rack its own pod gives. A single matching `Rack:` line would pass with one datanode of three placed.
 #
 # The node's hostname is read as `spec.nodeName`, which equals the `kubernetes.io/hostname` label on
-# k3d and kind but not on every cluster; jig cannot read a label of an object named by another
-# binding. On a one-node cluster every datanode is in the same rack, so a provider that read the
-# wrong node's label would still pass there.
+# k3d and kind but not on every cluster. On a one-node cluster every datanode shares a rack, so a
+# provider reading the wrong node's label would still pass there.
 #
-# The realm is `last` of the suite's two, because nothing here depends on it, and the KDC fixture is
-# the one `kerberos` uses. The client is `kerberos`'s too, running as its `admin` principal with a
-# superuser mapping. The client has no ServiceAccount or Role, as in `kerberos`, because it needs no
-# privileges. The KDC has its own.
-#
-# What tells each dimension's values apart: every dimension is pinned to one value.
+# Every dimension is pinned to last: nothing here depends on the version or the realm.
 dimensions:
   - hadoop_version: last
   - zookeeper_version: last

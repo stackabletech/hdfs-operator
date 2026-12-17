@@ -1,6 +1,5 @@
-# Custom log configuration for the custom-log rolegroups, one ConfigMap per container. Each writes
-# log4j XML to `custom-<container>.log4j.xml`, a name the automatic configuration never uses, so an
-# event the aggregator counts from that file can only have come from the supplied ConfigMap.
+# For the custom-log rolegroups, one ConfigMap per container: log4j XML to
+# `custom-<container>.log4j.xml`, a name the automatic configuration never uses.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -58,7 +57,6 @@ data:
     log4j.appender.FILE.File=/stackable/log/wait-for-namenodes/custom-wait-for-namenodes.log4j.xml
     log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
 ---
-# The operator reads the aggregator address from here.
 apiVersion: v1
 kind: ConfigMap
 metadata:

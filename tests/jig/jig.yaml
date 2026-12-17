@@ -1,76 +1,73 @@
-# `webhdfs.py` and `test-runner.yaml` sit here rather than in `smoke/` because `cluster-operation`
-# uses them too. `zookeeper.yaml`, the KDC, its SecretClass and the Kerberos client sit here because
-# more than one case uses each.
-#
 # Convention: snake_case for all keys, so Tera dot notation works (`dimensions.hadoop_version`).
 
 consts:
   testing_tools_image: oci.stackable.tech/sdp/testing-tools:0.3.0-stackable0.0.0-dev
-  # The KDC of `kerberos` and `topology-provider`. A released tag rather than the moving
-  # `-stackable0.0.0-dev` one.
+  # A released KDC tag rather than the moving `-stackable0.0.0-dev` one.
   krb5_image_tag: 1.21.1-stackable26.7.0
-  # The keytab of `stackable-secret-operator@<realm>`; kerberos-secretclass.yaml says how to make one.
+  # The keytab of `stackable-secret-operator@<realm>`. kerberos-secretclass.yaml says how to make
+  # one.
   secret_operator_keytabs:
     CLUSTER.LOCAL: BQIAAABdAAEADUNMVVNURVIuTE9DQUwAGXN0YWNrYWJsZS1zZWNyZXQtb3BlcmF0b3IAAAABZAYWIgEAFAAgm8MCZ8B//XF1tH92GciD6/usWUNAmBTZnZQxLua2TkgAAAAB
     PROD.MYCORP: BQIAAABbAAEAC1BST0QuTVlDT1JQABlzdGFja2FibGUtc2VjcmV0LW9wZXJhdG9yAAAAAWQZa0EBABQAIC/EnFNejq/K5lX6tX+B3/tkI13TCzkPB7d2ggCIEzE8AAAAAQ==
 
 dimensions:
-  # A case wanting only the newest says `- hadoop_version: last`. Keep in version order: `last` is
-  # positional, not semver.
+  # Keep in version order: `last` is positional, not semver.
   hadoop_version:
     type: image
     values: ["3.4.3", "3.5.0"]
     default: "3.5.0"
 
-  # The ZooKeeper that holds the namenodes' failover lock. Every case runs the newest only, since no
-  # assertion tells the versions apart.
   zookeeper_version:
     type: image
     values: ["3.9.5", "3.9.6"]
-    default: "3.9.5"
+    default: "3.9.6"
 
   number_of_datanodes:
     values: ["1", "2"]
     default: "1"
 
-  # `default` is the one `data` PVC the operator gives a datanode, `2hdd-1ssd` is two `Disk` PVCs and
-  # one `SSD` PVC.
+  # `default` is the operator's one `data` PVC, `2hdd-1ssd` two `Disk` PVCs and one `SSD` PVC.
   datanode_pvcs:
     values: ["default", "2hdd-1ssd"]
     default: "default"
 
-  # The ListenerClass of the namenodes and the datanodes.
   listener_class:
     values: ["cluster-internal", "external-unstable"]
     default: "cluster-internal"
 
-  # The realm of the KDC `kerberos` runs. `PROD.MYCORP` is one that differs from the cluster domain.
+  # `PROD.MYCORP` differs from the cluster domain.
   kerberos_realm:
     values: ["CLUSTER.LOCAL", "PROD.MYCORP"]
     default: "CLUSTER.LOCAL"
 
 presets:
-  # The newest Hadoop, two datanodes on three PVCs each, and every ZooKeeper and ListenerClass.
+  # The newest Hadoop and ZooKeeper, two datanodes on three PVCs each, every ListenerClass and realm.
   nightly:
     set:
       hadoop_version: last
+      zookeeper_version: last
       number_of_datanodes: "2"
       datanode_pvcs: 2hdd-1ssd
-  # One case, everything pinned to last.
+  # The deprecated ZooKeeper, which HDFS only uses for the failover lock. Smoke on everything else
+  # newest. Drop the preset and the value together once 3.9.5 leaves SDP.
+  zookeeper_deprecated:
+    cases: [smoke]
+    set:
+      zookeeper_version: "3.9.5"
+    others: last
   smoke_latest:
     cases:
       - smoke
     others: last
   # No `openshift` preset: OpenShift is detected, so on an OpenShift cluster `nightly` is that run.
 
-# Put on the generated namespace before any task runs.
 namespace:
   labels:
     - name: pod-security.kubernetes.io/enforce
       value: privileged
       if: facts.cluster.openshift
 
-# As tests/release.yaml. `jig run` installs those the cluster lacks.
+# As tests/release.yaml.
 operators:
   commons: 0.0.0-dev
   secret: 0.0.0-dev

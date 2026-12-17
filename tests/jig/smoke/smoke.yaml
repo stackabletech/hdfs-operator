@@ -1,20 +1,14 @@
 # Two namenodes in HA, one journalnode, one or two datanodes, and a ZooKeeper for the failover lock.
+# The namenodes report the Hadoop version, one active and one standby, and every datanode in service
+# per storage type; a file round-trips through WebHDFS, and every role serves its metrics. The Vector
+# agent is off: `logging` covers it.
 #
-# The Vector agent is off. The `logging` case covers it.
-#
-# What tells each dimension's values apart:
-# - hadoop_version: `check-cluster`, which reads the version the namenodes report.
-# - zookeeper_version: nothing, so only the newest runs. Any version that holds the failover lock,
-#   which `check-cluster`'s one active namenode needs, passes alike.
-# - number_of_datanodes: `check-cluster`, the datanodes in service per storage type, and the
-#   StatefulSet and PodDisruptionBudget counts in hdfs-assert.yaml.
-# - datanode_pvcs: `check-ssd`, a file written under ALL_SSD lands on the SSD volume; `check-cluster`,
-#   which storage types the datanodes report; the PVCs and `dfs.datanode.data.dir`.
-# - listener_class: only the annotations in hdfs-assert.yaml. The round trip passes for both
-#   classes, since a pod reaches a ClusterIP and a NodePort alike.
+# listener_class is told apart only by the annotations in hdfs-assert.yaml, since a pod reaches a
+# ClusterIP and a NodePort alike. zookeeper_version is not told apart: `nightly` and
+# `zookeeper_deprecated` decide which version runs.
 dimensions:
   - hadoop_version
-  - zookeeper_version: last
+  - zookeeper_version
   - number_of_datanodes
   - datanode_pvcs
   - listener_class
@@ -54,7 +48,7 @@ tasks:
     needs: [setup]
     timeout: 10m
     steps:
-      - manifests: zookeeper.yaml
+      - manifests: ../zookeeper.yaml
 
   - id: install-hdfs
     needs: [install-zookeeper]
@@ -64,9 +58,8 @@ tasks:
       - manifests: hdfs-assert.yaml
       - manifests: config-assert.yaml
 
-  # The core-site configOverride is declared on the namenodes and datanodes only, so the
-  # journalnodes' core-site.xml must not have it. Shell because an assertion cannot say that an
-  # element selected by name is not there.
+  # The core-site override is declared on the namenodes and datanodes only. Shell: an assertion
+  # cannot say that an element selected by name is absent.
   - id: check-journalnode-override
     needs: [install-hdfs]
     timeout: 1m
@@ -80,12 +73,10 @@ tasks:
             exit 1
           fi
 
-  # The containerdebug config as hdfs.yaml layers it: the namenodes on the defaults, the datanodes off
-  # for the role, the journalnodes off for the role and back on in the role group at the role's 10s
-  # interval. A process and a file inside running containers, which no assertion can reach.
-  #
-  # The datanode is ready by then, and its start script would launch containerdebug before the
-  # datanode itself, so an absent process is not one that has not started yet.
+  # containerdebug as hdfs.yaml layers it: on by default for the namenodes, off for the datanodes, and
+  # off for the journalnode role but on again in its role group at the role's 10s interval. The
+  # datanode is ready by now and its start script launches containerdebug first, so an absent process
+  # is not one that has yet to start.
   - id: check-containerdebug
     needs: [install-hdfs]
     timeout: 2m
@@ -105,8 +96,7 @@ tasks:
             echo "the datanode has a containerdebug state file, though containerdebug is off"
             exit 1
           fi
-      # Rewritten on every run, so a 10s interval changes it within 25s, where the default of 30m
-      # would leave it alone.
+      # Rewritten on every run: a 10s interval changes it within 25s, the default 30m would not.
       - check: |
           mtime() { kubectl exec -n {{ namespace }} --container journalnode hdfs-journalnode-default-0 -- stat -c %Y /stackable/log/containerdebug-state.json; }
           before=$(mtime)
@@ -124,16 +114,13 @@ tasks:
           pod: hdfs-namenode-default-0
           container: namenode
 
-  # Mounts the discovery ConfigMap, which exists only once the operator has reconciled.
   - id: test-runner
     needs: [install-hdfs]
     timeout: 5m
     steps:
       - manifests: ../test-runner.yaml
 
-  # The namenodes' own view of the cluster: the Hadoop version, HA formed, every datanode in service.
-  # A program because jig cannot assert on an HTTP endpoint inside the cluster, and cannot pick
-  # the active namenode to send a request to, which `webhdfs.py` finds through each one's `/jmx`.
+  # A program: it finds the active namenode through each one's `/jmx` before asking it.
   - id: check-cluster
     needs: [install-hdfs, test-runner]
     timeout: 3m
@@ -149,7 +136,6 @@ tasks:
             - "{{ dimensions.number_of_datanodes }}"
             - "{{ consts.storage_types[dimensions.datanode_pvcs] }}"
 
-  # A file written through WebHDFS and read back, as a client given the discovery ConfigMap would.
   - id: check-round-trip
     needs: [check-cluster]
     timeout: 3m
@@ -159,8 +145,8 @@ tasks:
           pod: test-runner-0
           args: [write, /smoke/testdata.txt]
 
-  # Data under ALL_SSD lands on the datanodes' SSD volume. Only the SSD-labelled PVC makes that
-  # possible, so this fails if `hdfsStorageType: SSD` is not passed through.
+  # Only the SSD-labelled PVC lets data under ALL_SSD land, so this fails if `hdfsStorageType: SSD`
+  # is not passed through.
   - id: check-ssd
     needs: [check-cluster]
     if: dimensions.datanode_pvcs == "2hdd-1ssd"
@@ -175,8 +161,7 @@ tasks:
     needs: [check-round-trip]
     timeout: 2m
     steps:
-      # Every rule in the JMX exporter's configuration is covered by one metric, with the labels
-      # that rule gives it and no others.
+      # One metric per rule of the JMX exporter's configuration, with exactly the labels it gives.
       - check:
           http: http://hdfs-namenode-default-metrics.{{ namespace }}.svc.cluster.local:8183/metrics
           pod: test-runner-0
@@ -303,25 +288,17 @@ tasks:
                 - name: journal_node_bytes_written
                   labels: {$jig/exact: true, context: dfs, journalid: hdfs, hostname: {$jig/regex: 'hdfs-journalnode-default-\d+'}}
 
-  # Chaos monkey: pods deleted under the cluster, first some, then all of them
-  # repeatedly, ZooKeeper included. On one combination only, since it takes longer than the rest of
-  # the case. "3.9.6" is the last `zookeeper_version`, written out because a condition cannot ask
-  # for `last`.
-  #
-  # Pods on some providers stay Terminating for a long time. These deletions are graceful, since
-  # `delete:` cannot force, so on such a cluster a `recreated:` window runs out on a pod that never
-  # left. On k3d a deleted pod was back within 2s, and the second pod of a StatefulSet within 45s of
-  # the first. The windows are that plus a margin.
-  #
-  # Also checked: every deletion has to be followed by a new pod, so the readiness that follows is
-  # not the old pods' status; after each round the namenodes have to agree on one active and one
-  # standby; and at the end the file written before the first round has to read back.
+  # Chaos monkey, on one combination since it takes longer than the rest of the case: pods deleted
+  # under the cluster, first some, then all of them repeatedly, ZooKeeper included. After each round
+  # the namenodes have to agree on one active and one standby, and at the end the file written before
+  # has to read back. `delete:` cannot force, so where pods stay Terminating a `recreated:` window
+  # runs out. The windows are k3d's times plus a margin: a pod back within 2s, a StatefulSet's second
+  # pod within 45s of the first.
   - id: chaos-monkey
     needs: [check-containerdebug, check-native, check-ssd, check-metrics]
     if: >-
       dimensions.number_of_datanodes == "2" and dimensions.datanode_pvcs == "2hdd-1ssd"
       and dimensions.listener_class == "cluster-internal"
-      and dimensions.zookeeper_version.version == "3.9.6"
     timeout: 60m
     steps:
       # The first pod of every role, so one of the two namenodes.

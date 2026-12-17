@@ -1,7 +1,6 @@
-{#- The lifetime of each role's TLS certificate, which is what `requestedSecretLifetime` sets: 1d is
-    the namenodes' default, 2d is set for the datanode role, 3d for the journalnodes' role group.
-    With TLS on, the liveness probe connects to the web UI's `https` port, as `http` is not served;
-    `smoke` covers the `http` side. -#}
+{#- `requestedSecretLifetime` as each role's TLS certificate lifetime: 1d is the namenodes' default,
+    2d is set on the datanode role, 3d on the journalnodes' role group. With TLS on, the liveness
+    probe uses `https`, since `http` is not served. -#}
 {%- for statefulset in [["hdfs-namenode-default", 2, "1d", "namenode"], ["hdfs-datanode-default", 2, "2d", "datanode"], ["hdfs-journalnode-default", 3, "3d", "journalnode"]] %}
 ---
 apiVersion: apps/v1
@@ -28,10 +27,8 @@ status:
   readyReplicas: {{ statefulset[1] }}
   replicas: {{ statefulset[1] }}
 {%- endfor %}
-{#- What the operator sets for wire encryption: SASL with privacy on RPC and on data transfer, and
-    block data encrypted with AES/CTR. The discovery ConfigMap is what a client is told, the
-    datanodes' is what they answer with. Hadoop negotiates AES/CTR only when both sides set the
-    cipher suite, so it has to be in both. -#}
+{#- Wire encryption as a client is told it (discovery ConfigMap) and as the datanodes answer: Hadoop
+    negotiates AES/CTR only when both sides set the cipher suite. -#}
 {%- for config_map in ["hdfs", "hdfs-datanode-default"] %}
 ---
 apiVersion: v1

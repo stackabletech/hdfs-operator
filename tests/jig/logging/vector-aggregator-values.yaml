@@ -1,4 +1,3 @@
-# Rendered as a Tera template by the `helm:` step that names it, then piped to helm on stdin.
 ---
 role: Aggregator
 service:
@@ -327,9 +326,8 @@ customConfig:
       condition: >-
         .pod == "test-hdfs-custom-log-journalnode-default-0" &&
         .container == "vector"
-    # Without it, nothing shows the prepared events arrived, and `filteredInvalidEvents` stays at
-    # zero just as well when the agent never read them. The file holds valid events beside the
-    # malformed ones, so the parser has to pass at least one through.
+    # Without it, `filteredInvalidEvents` stays at zero just as well when the agent never read the
+    # prepared events. The file holds valid ones too, so at least one has to pass the parser.
     filteredPreparedLogsLog4j:
       type: filter
       inputs: [validEvents]
@@ -349,10 +347,9 @@ customConfig:
     test:
       inputs: [filtered*]
       type: blackhole
-    # Every event the agents send, so the aggregator's log shows which pod and container names
-    # arrived when a `filtered*` counter stays at zero. A failed CI run cannot be repeated with it
-    # switched on, so it stays on at the price of the log volume. `drop_newest`, so a stalled
-    # stdout cannot fail the test.
+    # Every event the agents send, so the log shows which pods and containers arrived when a
+    # `filtered*` counter stays at zero. Stays on: a failed CI run cannot be repeated with it
+    # switched on. `drop_newest`, so a stalled stdout cannot fail the test.
     stdout:
       inputs: [vector]
       type: console

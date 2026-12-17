@@ -3,8 +3,7 @@
 #        hdfs_as.sh <user> reads-back <hdfs path> <local file>
 #        hdfs_as.sh <user> ha
 #
-# Runs `hdfs dfs` as <user>'s principal from the client's keytab. A refusal is claimed by the step's
-# `rejected:`, from the output of `dfs`.
+# Runs as <user>'s principal from the client pod's keytab.
 set -euo pipefail
 
 user=$1

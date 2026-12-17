@@ -1,35 +1,14 @@
-# HDFS with Kerberos from an in-namespace MIT KDC, OPA authorization, and wire encryption on RPC and
-# data transfer.
+# HDFS with Kerberos from an MIT KDC, OPA authorization, and wire encryption on RPC and data
+# transfer. Each user can do what the policy in opa.yaml grants and is refused what it does not,
+# every web endpoint but the metrics refuses a request without a ticket, the datanodes encrypt block
+# data with Hadoop's native OpenSSL AES/CTR codec, and after rounds of pod deletions the namenodes
+# form HA again and a file written before reads back.
 #
-# The claims:
-# - Each user can do what the policy grants and is refused what it does not.
-# - Every web endpoint but the metrics refuses a request without a Kerberos ticket and accepts one
-#   with it, also on the addresses clients outside Kubernetes use.
-# - The datanodes encrypt block data with Hadoop's native OpenSSL AES/CTR codec.
-# - After every pod has been deleted, several times over, the namenodes form HA again and a file
-#   written before reads back.
-#
-# How it checks:
-# - A refusal has to be the OPA authorizer's. A check that passes on any failure would pass on a
-#   ticket the KDC never issued.
-# - bob writes `/developers/file-from-bob`, through the policy's `shortUser:` rule, so that rule is
-#   exercised.
-# - `check-native-crypto`, on the datanodes only. For AES/CTR, Hadoop picks OpensslAesCtrCryptoCodec
-#   when libcrypto loads and JceAesCtrCryptoCodec when it does not, saying which only at DEBUG. Both
-#   encrypt, so nothing else in the case can tell them apart.
-# - AES/CTR at all. Only the operator sets the cipher suite, in the datanodes' ConfigMap and in the
-#   discovery ConfigMap the client reads. If either lacks it, block data is encrypted by SASL
-#   DIGEST-MD5 alone, no codec is logged and `check-native-crypto` fails.
-# - The read-back compares contents, and the HA state is checked after every round of deletions.
-#
-# Every check runs in one long-lived client pod with a keytab for admin, alice and bob. Its image is
-# read from the datanode StatefulSet, so `--image hadoop_version=` reaches the client too.
-#
-# What tells each dimension's values apart:
-# - hadoop_version: every check runs that version's client against that version's cluster, and
-#   `check-native-crypto` reads that version's datanode logs. No check reads the version back.
-# - kerberos_realm: the policy names each principal with its realm, so an identity reaching OPA
-#   with any other realm fails every `allowed` check.
+# - A refusal has to be the OPA authorizer's: a check passing on any failure would pass on a ticket
+#   the KDC never issued.
+# - bob writes `/developers/file-from-bob` only through the policy's `shortUser:` rule.
+# - kerberos_realm: the policy names each principal with its realm, so an identity reaching OPA with
+#   another realm fails every allowed check.
 dimensions:
   - hadoop_version
   - zookeeper_version: last
@@ -75,14 +54,11 @@ tasks:
     steps:
       - manifests: ../hdfs-client.yaml
 
-  # HTTP authentication, through SPNEGO. Without a ticket every web endpoint but `/prom` answers
-  # 401, and each refusal's control is the same server answering admin's ticket on `/jmx`, so a 401
-  # counts only while authentication works. `/jmx` because the standby namenode answers WebHDFS
-  # with 403 whoever asks. Checked on every role's pod address, and on the addresses
-  # clients outside Kubernetes get: the namenodes' from the discovery ConfigMap, and the datanode's
-  # from its Listener, which it registers with the namenodes, whose web UI links to it. Both are
-  # node addresses because hdfs.yaml puts the namenodes and datanodes on `external-unstable`.
-  # A program because jig's `http:` step cannot send a Kerberos ticket.
+  # SPNEGO: without a ticket every web endpoint but `/prom` answers 401. Each refusal's control is
+  # admin's ticket on the same server's `/jmx`, since the standby namenode answers WebHDFS with 403 to
+  # anyone. Checked on every pod and on the addresses clients outside Kubernetes get: the namenodes'
+  # from the discovery ConfigMap and the datanode's Listener, which it registers with the namenodes.
+  # A program: jig's `http:` step cannot send a Kerberos ticket.
   - id: check-http-auth
     needs: [hdfs-client]
     timeout: 5m
@@ -166,15 +142,13 @@ tasks:
     needs: [hdfs-client]
     timeout: 5m
     steps:
-      # The only allowed check on `/` itself, which of the policy's resource rules only the recursive
-      # one grants.
+      # `/` itself is granted only by the policy's recursive resource rule.
       - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [admin, dfs, -ls, /]}
       - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [admin, dfs, -mkdir, -p, /alice, /bob, /developers, /developers-ro]}
 
-  # What the policy in opa.yaml grants, per user. admins: everything. developers (alice): rw on
-  # /developers, ro on /developers-ro. alice: rw on /alice. bob: rw on /bob, ro on /developers, and rw
-  # on the one file /developers/file-from-bob. Each refusal's control is the same request by a user
-  # the policy lets make it, so a refusal counts only while that user gets through.
+  # What opa.yaml grants: admins everything; developers (alice) rw on /developers and ro on
+  # /developers-ro; alice rw on /alice; bob rw on /bob, ro on /developers and rw on
+  # /developers/file-from-bob.
   - id: check-authorization
     needs: [create-directories]
     timeout: 10m
@@ -213,9 +187,10 @@ tasks:
         control: {args: [alice, dfs, -put, -f, /etc/hosts, /developers/]}
       - check: {program: hdfs_as.sh, pod: hdfs-client-0, args: [bob, dfs, -put, -f, -d, /etc/hosts, /developers/file-from-bob]}
 
-  # Needs a block written, which `check-authorization` does. Reads the logs of both datanodes, since
-  # the namenode picks which ones receive a block, so one of them may log no codec at all. Shell
-  # because no pod has kubectl, and jig has no assertion on a container's log.
+  # For AES/CTR, Hadoop picks OpensslAesCtrCryptoCodec when libcrypto loads and JceAesCtrCryptoCodec
+  # when not, and says which only at DEBUG. No codec at all means AES/CTR was not negotiated: the
+  # cipher suite has to be in both the datanodes' and the discovery ConfigMap. Shell, not `log:`,
+  # because only a datanode that received a block logs a codec, and `log:` requires every pod to.
   - id: check-native-crypto
     needs: [check-authorization]
     timeout: 2m
@@ -230,13 +205,7 @@ tasks:
             exit 1
           fi
 
-  # Chaos monkey, as in `smoke`: pods deleted under the cluster, first some, then all of
-  # them repeatedly, ZooKeeper included. Each deletion has to be followed by a new pod, so the
-  # readiness that follows is not the old pods' status, and after each round the namenodes have to
-  # agree on one active and one standby.
-  #
-  # Pods on some providers stay Terminating for a long time. These deletions are graceful all the
-  # same, since `delete:` cannot force.
+  # Chaos monkey, as in `smoke`, with the namenodes' HA state checked after every round.
   - id: chaos-monkey
     needs: [check-native-crypto]
     timeout: 60m

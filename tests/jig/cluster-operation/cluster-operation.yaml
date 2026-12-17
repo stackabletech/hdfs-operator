@@ -1,14 +1,7 @@
-# Walks the cluster through running -> stopped -> paused -> running, checking both the CR's own
-# conditions and what actually happened to the StatefulSets. Then deletes every object the operator
-# applied and requires each back, which is how a kind the operator applies but does not watch shows
-# up.
-#
-# Also checked: a file written through WebHDFS before the cluster stops has to read back after the
-# restart and after the sweep, and each time the namenodes have to form HA again with the datanode
-# in service (`webhdfs.py cluster`).
-#
-# The cluster is declared once and each transition is a `patch:` step, so what changes between
-# states is the only thing written down.
+# Walks the cluster through running -> stopped -> paused -> running, checking the CR's conditions
+# and the StatefulSets, then deletes every object the operator applied and requires each back. A
+# file written before the stop has to read back after the restart and after the sweep, each time
+# with HA formed again and the datanode in service.
 dimensions:
   # Newest only: it tests operator behaviour, which does not vary by version.
   - hadoop_version: last
@@ -68,8 +61,7 @@ tasks:
     needs: [stop-hdfs]
     timeout: 10m
     steps:
-      # Note `stopped: false` alongside the pause. That is the actual experiment: the CR now says
-      # "run", and the only reason the cluster must stay down is that reconciliation is paused.
+      # `stopped: false`, so only the pause keeps the cluster down.
       - patch:
           apiVersion: hdfs.stackable.tech/v1alpha1
           kind: HdfsCluster
@@ -79,9 +71,8 @@ tasks:
             clusterOperation:
               stopped: false
               reconciliationPaused: true
-      # Zero replicas is already true when this assertion is made, so without `remains:` it matches
-      # on the first poll and an operator that ignored `reconciliationPaused` would pass. Thirty
-      # seconds is comfortably longer than the operator's reconcile loop.
+      # Zero replicas already holds from the stop, so only `remains:` catches an operator that
+      # ignored the pause. 30s is longer than a reconcile.
       - manifests: paused-assert.yaml
         remains: 30s
 
@@ -106,27 +97,13 @@ tasks:
           pod: test-runner-0
           args: [read, /cluster-operation/testdata.txt]
 
-  # Deletes, a kind at a time, every object of the kinds named below that carries the operator's
-  # labels for hdfs and has the HdfsCluster as controller owner, and each has to come back within
-  # 30s with a new UID and that owner. Recreation needs a reconcile set off by the deletion itself,
-  # so this fails for any kind the operator applies but does not watch. The owner reference leaves
-  # out what another controller derives from the operator's objects.
-  #
-  # A reconcile re-applies every object, so one still running, or still due, when an object is
-  # deleted recreates it whether or not the operator watches its kind. Each deletion therefore starts
-  # from a quiet operator: every StatefulSet rolled out, then a pause longer than one reconcile. That
-  # wait is shell, because jig cannot assert "rolled out", which compares a StatefulSet's fields with
-  # each other.
-  #
-  # The kinds whose recreation sets off further reconciles go last, so every other kind is judged
-  # before any of that starts: a recreated ConfigMap makes the restarter roll the StatefulSets, a
-  # recreated StatefulSet brings new pods, and each StatefulSet status change is a reconcile.
-  #
-  # `owned-assert.yaml` names every object the sweep has to reach, so one that drops its labels or
-  # its owner fails before the sweep rather than leaving it unnoticed. `check_owned_kinds.sh` covers
-  # the other direction: it asks the API server for every namespaced kind and fails on an owned
-  # object whose kind no `delete:` step below names, so a kind the operator starts applying has to
-  # be added here before the case passes again.
+  # Deletes every object of each kind that carries the operator's labels and the HdfsCluster as
+  # controller owner; each has to come back within 30s, so a kind the operator applies but does not
+  # watch fails. Each deletion starts from a quiet operator (rolled out, then a pause longer than a
+  # reconcile): an in-flight reconcile recreates an object whether or not its kind is watched.
+  # ConfigMaps and StatefulSets go last, since recreating them sets off further reconciles.
+  # owned-assert.yaml names every object the sweep has to reach, and check_owned_kinds.sh fails on
+  # an owned kind no `delete:` step below names.
   - id: delete-owned-resources
     needs: [restart-hdfs]
     timeout: 20m

@@ -29,8 +29,7 @@ spec:
         # black-holes, and the default 45 x 20s retry budget outlasts the case's deadlines.
         ipc.client.connect.max.retries.on.timeouts: "3"
     config:
-      # The discovery ConfigMap then publishes node addresses, so `check-http-auth` and the other
-      # clients go through the addresses clients outside Kubernetes use.
+      # So the discovery ConfigMap publishes the node addresses clients outside Kubernetes use.
       listenerClass: external-unstable
       logging:
         enableVectorAgent: false

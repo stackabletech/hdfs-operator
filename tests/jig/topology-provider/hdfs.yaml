@@ -36,8 +36,7 @@ spec:
                 level: DEBUG
     configOverrides: &configOverrides
       core-site.xml:
-        # `admin` is the principal check_topology.sh runs as, and `dfsadmin -printTopology` needs a
-        # superuser. The client keytab is shared with `kerberos`.
+        # check_topology.sh runs as `admin`, and `dfsadmin -printTopology` needs a superuser.
         hadoop.user.group.static.mapping.overrides: "dr.who=;nn=;nm=;jn=;admin=supergroup;"
     roleGroups:
       default:

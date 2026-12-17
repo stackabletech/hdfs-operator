@@ -1,10 +1,6 @@
-{#- The values in the rolegroup ConfigMaps that the operator derives and nothing else in the case
-    reads back: the datanodes' data directories from `datanode_pvcs`, the HA and journal wiring from
-    the replica counts, the replication factor from `dfsReplication`, where the core-site
-    configOverride lands, and one log4j config per container, writing to that container's log
-    directory. The rest of each file is the operator's fixed defaults, which no claim of the case
-    depends on. That the journalnodes do not get the override is `check-journalnode-override` in
-    smoke.yaml. -#}
+{#- The rolegroup ConfigMap values the operator derives that nothing else in the case reads back:
+    the data directories, the HA and journal wiring, the replication factor, where the core-site
+    override lands, and one log4j config per container writing to its own log directory. -#}
 {%- if dimensions.datanode_pvcs == "2hdd-1ssd" %}
 {%- set data_dir = "[DISK]/stackable/data/hdd/datanode,[DISK]/stackable/data/hdd-1/datanode,[SSD]/stackable/data/ssd/datanode" %}
 {%- else %}

@@ -1,18 +1,10 @@
-# Checks that the log output of every HDFS container, init containers included, reaches a Vector
-# aggregator in the expected shape, for automatic and custom log configuration. The aggregator's
-# Vector config filters events per pod and container, and the python check asserts every one of
-# those counters moved. In the custom-log cluster the log4j filters also require the file the
-# supplied ConfigMaps name, so a process that kept the automatic configuration counts nothing.
-#
-# This is also the only HDFS case with a Vector agent, so it owns the sidecar assertions: the
-# `vector` container's env and resources in hdfs.yaml. The agent's `vector.yaml` is not compared:
-# a wrong source, input or endpoint stops events from arriving, which the aggregation check sees.
-# Transport settings such as compression, keepalive and buffers are not part of the claim.
+# Every HDFS container's log output, init containers included, reaches a Vector aggregator, per pod
+# and container, for automatic and custom log configuration. A custom-log event counts only from the
+# file the supplied ConfigMap names. The agent's `vector.yaml` is not compared: a wrong source or
+# endpoint stops events arriving, which `check-log-aggregation` sees.
 dimensions:
-  # Every version. No assertion names the version: what differs between them is
-  # the product's own log4j output, which the aggregator's parser either accepts or flags.
+  # Every version: the log files are written by the image's own log4j.
   - hadoop_version
-  # ZooKeeper only holds the namenodes' failover lock here.
   - zookeeper_version: last
 
 tasks:
@@ -53,8 +45,8 @@ tasks:
     needs: [install-hdfs, test-helper]
     timeout: 5m
     steps:
-      # An assertion, so it polls: a log line still has to be written, tailed, shipped and counted
-      # after the pods are ready.
+      # Polled: a log line still has to be written, tailed, shipped and counted after the pods are
+      # ready.
       - check:
           program: test_log_aggregation.py
           pod: hdfs-test-runner-0

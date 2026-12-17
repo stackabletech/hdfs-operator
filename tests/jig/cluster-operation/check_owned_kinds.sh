@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
 # Usage: check_owned_kinds.sh <namespace>
 #
-# Runs where jig runs, not in a pod. Fails when an object carries the operator's labels for hdfs
-# and has the HdfsCluster as controller owner, but its kind is not one delete-owned-resources
-# sweeps. The kinds come from the API server rather than a list, so a kind the operator starts
-# applying fails here until a `delete:` step is added for it, instead of going untested.
-#
-# A kind that cannot be listed, such as one behind an APIService that is down, is reported and
-# skipped, because it says nothing about the operator.
+# Runs where jig runs. Fails on an object with the operator's labels and the HdfsCluster as
+# controller owner whose kind delete-owned-resources does not sweep. The kinds come from the API
+# server, so a kind the operator starts applying fails here instead of going untested. A kind that
+# cannot be listed, such as one behind an APIService that is down, is skipped with a warning.
 
 set -euo pipefail
 

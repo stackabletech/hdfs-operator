@@ -1,6 +1,5 @@
-# The StatefulSet claims are identical to stopped-assert.yaml, and that is the point rather than an
-# oversight: the CR now says `stopped: false`, so "still zero" is what tells a paused operator from
-# one that ignored the pause. The condition at the end is only the operator's own claim.
+# The StatefulSets match stopped-assert.yaml on purpose: the CR says `stopped: false`, so "still
+# zero" is what tells a paused operator from one that ignored the pause.
 {% for role in ["namenode", "datanode", "journalnode"] %}
 ---
 apiVersion: apps/v1

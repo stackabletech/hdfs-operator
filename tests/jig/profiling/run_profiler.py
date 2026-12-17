@@ -12,6 +12,7 @@ import requests
 
 EVENT_TYPE = "itimer"
 PROFILING_DURATION_IN_SEC = 1
+REQUEST_TIMEOUT_IN_SEC = 10
 
 
 def main(role, port):
@@ -19,7 +20,8 @@ def main(role, port):
     print(f"Profiling {service_url}")
 
     prof_page = requests.get(
-        f"{service_url}/prof?event={EVENT_TYPE}&duration={PROFILING_DURATION_IN_SEC}"
+        f"{service_url}/prof?event={EVENT_TYPE}&duration={PROFILING_DURATION_IN_SEC}",
+        timeout=REQUEST_TIMEOUT_IN_SEC,
     )
     if not prof_page.ok:
         sys.exit(
@@ -43,10 +45,12 @@ def main(role, port):
     requests_sent = 0
     deadline = time.monotonic() + PROFILING_DURATION_IN_SEC + 2
     while time.monotonic() < deadline:
-        requests.get(f"{service_url}/jmx")
+        requests.get(f"{service_url}/jmx", timeout=REQUEST_TIMEOUT_IN_SEC)
         requests_sent += 1
 
-    flamegraph_page = requests.get(f"{service_url}{refresh_path}")
+    flamegraph_page = requests.get(
+        f"{service_url}{refresh_path}", timeout=REQUEST_TIMEOUT_IN_SEC
+    )
     if not flamegraph_page.ok:
         sys.exit(
             f"The flame graph could not be fetched: {flamegraph_page.status_code} from {flamegraph_page.request.url}"

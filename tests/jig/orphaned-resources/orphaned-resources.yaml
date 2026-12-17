@@ -1,8 +1,7 @@
-# The claim: removing a datanode rolegroup from an HdfsCluster removes everything the operator
-# created for it and leaves the other rolegroup alone.
+# Removing a datanode rolegroup from an HdfsCluster removes everything the operator created for it
+# and leaves the other rolegroup alone.
 dimensions:
-  # Newest only: it tests rolegroup lifecycle in the operator, and no assertion here could tell one
-  # version from another.
+  # Newest only: this tests the operator's rolegroup lifecycle, not HDFS.
   - hadoop_version: last
   - zookeeper_version: last
 
