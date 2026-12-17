@@ -1,9 +1,8 @@
 {#- What the operator derives from the HdfsCluster: what it configures (env and JVM overrides,
     podOverrides, the ListenerClass, the PVCs) and what nothing else in the case would notice being
     wrong (selector, labels, serviceName, podManagementPolicy, resources, affinity, grace period,
-    service account, fsGroup, enableServiceLinks, each probe's port). Container scripts and ConfigMap
-    volumes are left out: a wrong one keeps the pod from becoming ready, where a missing probe makes
-    it ready sooner. -#}
+    service account, fsGroup, enableServiceLinks, each probe's port). The rest of the pod spec, the
+    container scripts, env, volumes and mounts, is held to snapshot/ by `check-snapshots`. -#}
 {%- set datanodes = dimensions.number_of_datanodes | int %}
 {%- for role in consts.roles %}
 ---

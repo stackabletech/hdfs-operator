@@ -1,11 +1,6 @@
 {#- The rolegroup ConfigMap values the operator derives that nothing else in the case reads back:
     the data directories, the HA and journal wiring, the replication factor, where the core-site
     override lands, and one log4j config per container writing to its own log directory. -#}
-{%- if dimensions.datanode_pvcs == "2hdd-1ssd" %}
-{%- set data_dir = "[DISK]/stackable/data/hdd/datanode,[DISK]/stackable/data/hdd-1/datanode,[SSD]/stackable/data/ssd/datanode" %}
-{%- else %}
-{%- set data_dir = "[DISK]/stackable/data/data/datanode" %}
-{%- endif %}
 {% for rolegroup in consts.rolegroup_config_maps -%}
 ---
 apiVersion: v1
@@ -32,7 +27,7 @@ data:
       configuration:
 {%- if rolegroup.role == "datanode" %}
         property[name=dfs.datanode.data.dir]:
-          value: "{{ data_dir }}"
+          value: "{{ consts.datanode_data_dirs[dimensions.datanode_pvcs] }}"
 {%- endif %}
         property[name=dfs.ha.namenodes.hdfs]:
           value: hdfs-namenode-default-0,hdfs-namenode-default-1

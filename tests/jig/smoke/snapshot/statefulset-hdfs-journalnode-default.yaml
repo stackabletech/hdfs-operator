@@ -1,0 +1,210 @@
+affinity:
+  podAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: hdfs
+              app.kubernetes.io/name: hdfs
+          topologyKey: kubernetes.io/hostname
+        weight: 20
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: journalnode
+              app.kubernetes.io/instance: hdfs
+              app.kubernetes.io/name: hdfs
+          topologyKey: kubernetes.io/hostname
+        weight: 70
+containers:
+  - args:
+      - |
+        mkdir -p /stackable/config/journalnode
+        cp /stackable/mount/config/journalnode/*.xml /stackable/config/journalnode
+        cp /stackable/mount/config/journalnode/hdfs.log4j.properties /stackable/config/journalnode/log4j.properties
+        \
+
+        prepare_signal_handlers()
+        {
+            unset term_child_pid
+            trap 'handle_term_signal' TERM
+            if [[ -v stackable_sigterm_received ]]; then
+                exit 143
+            fi
+        }
+
+        handle_term_signal()
+        {
+            if [ -n "${term_child_pid:-}" ]; then
+                kill -TERM "${term_child_pid}" 2>/dev/null
+            else
+                exit 143
+            fi
+        }
+
+        wait_for_termination()
+        {
+            set +e
+            term_child_pid=$1
+            wait ${term_child_pid} 2>/dev/null
+            term_child_status=$?
+            while [ "${term_child_status}" -gt 128 ] && kill -0 "${term_child_pid}" 2>/dev/null; do
+                wait ${term_child_pid} 2>/dev/null
+                term_child_status=$?
+            done
+            trap - TERM
+            if [ "${term_child_status}" -gt 128 ]; then
+                wait ${term_child_pid} 2>/dev/null
+                term_child_final_status=$?
+                if [ "${term_child_final_status}" -ne 127 ]; then
+                    term_child_status=${term_child_final_status}
+                fi
+            fi
+            set -e
+            return ${term_child_status}
+        }
+
+        {
+        stackable_run_exit_hooks() {
+            if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+                stackable_wait_for_tee
+            fi
+            if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+                stackable_create_vector_shutdown_file
+            fi
+        }
+        stackable_create_vector_shutdown_file() {
+            mkdir -p /stackable/log/_vector && touch /stackable/log/_vector/shutdown
+        }
+        stackable_record_sigterm() {
+            stackable_sigterm_received=1
+        }
+        [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
+        rm -f /stackable/log/_vector/shutdown &&
+            stackable_vector_shutdown_shell=$BASHPID &&
+            trap stackable_run_exit_hooks EXIT
+        }
+        prepare_signal_handlers
+        mkdir --parents "$FILE_LOG_DIRECTORY" || true
+        containerdebug --output=/stackable/log/containerdebug-state.json --loop=10s &
+        if [[ -d /stackable/listener ]]; then
+            export POD_ADDRESS=$(cat /stackable/listener/default-address/address)
+            for i in /stackable/listener/default-address/ports/*; do
+                export $(basename $i | tr a-z- A-Z_)_PORT="$(cat $i)"
+            done
+        fi
+        /stackable/hadoop/bin/hdfs journalnode  &
+        wait_for_termination $!
+    command:
+      - /bin/bash
+      - -x
+      - -euo
+      - pipefail
+      - -c
+    env:
+      - name: COMMON_VAR
+        value: group-value
+      - name: FILE_LOG_DIRECTORY
+        value: /stackable/log/containerdebug
+      - name: FILE_LOG_MAX_FILES
+        value: "2"
+      - name: FILE_LOG_ROTATION_PERIOD
+        value: hourly
+      - name: GROUP_VAR
+        value: group-value
+      - name: HADOOP_CONF_DIR
+        value: /stackable/config/journalnode
+      - name: HADOOP_HOME
+        value: /stackable/hadoop
+      - name: HADOOP_OPTS
+      - name: HDFS_JOURNALNODE_OPTS
+        value: -Xms409m -Xmx409m -Djava.security.properties=/stackable/config/journalnode/security.properties -javaagent:/stackable/jmx/jmx_prometheus_javaagent.jar=8081:/stackable/jmx/journalnode.yaml
+      - name: POD_NAME
+        valueFrom:
+          fieldRef:
+            apiVersion: v1
+            fieldPath: metadata.name
+      - name: ROLE_VAR
+        value: role-value
+      - name: ZOOKEEPER
+        valueFrom:
+          configMapKeyRef:
+            key: ZOOKEEPER
+            name: hdfs-znode
+    imagePullPolicy: IfNotPresent
+    livenessProbe:
+      failureThreshold: 5
+      initialDelaySeconds: 10
+      periodSeconds: 10
+      successThreshold: 1
+      tcpSocket:
+        port: http
+      timeoutSeconds: 1
+    name: journalnode
+    ports:
+      - containerPort: 8485
+        name: rpc
+        protocol: TCP
+      - containerPort: 8480
+        name: http
+        protocol: TCP
+      - containerPort: 1234
+        name: dashed-port
+        protocol: TCP
+    readinessProbe:
+      failureThreshold: 3
+      initialDelaySeconds: 10
+      periodSeconds: 10
+      successThreshold: 1
+      tcpSocket:
+        port: rpc
+      timeoutSeconds: 1
+    resources:
+      limits:
+        cpu: 410m
+        memory: 512Mi
+      requests:
+        cpu: 110m
+        memory: 512Mi
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+    volumeMounts:
+      - mountPath: /stackable/log
+        name: log
+      - mountPath: /stackable/mount/config/journalnode
+        name: hdfs-config
+      - mountPath: /stackable/mount/log/journalnode
+        name: hdfs-log-config
+      - mountPath: /stackable/data
+        name: data
+dnsPolicy: ClusterFirst
+enableServiceLinks: false
+restartPolicy: Always
+schedulerName: default-scheduler
+securityContext:
+  fsGroup: 1000
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+serviceAccount: hdfs-serviceaccount
+serviceAccountName: hdfs-serviceaccount
+terminationGracePeriodSeconds: 900
+volumes:
+  - emptyDir:
+      sizeLimit: 150Mi
+    name: log
+  - configMap:
+      defaultMode: 420
+      name: hdfs-journalnode-default
+    name: hdfs-config
+  - configMap:
+      defaultMode: 420
+      name: hdfs-journalnode-default
+    name: hdfs-log-config

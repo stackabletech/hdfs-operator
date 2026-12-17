@@ -38,6 +38,9 @@ consts:
   storage_types:
     default: DISK
     2hdd-1ssd: DISK,SSD
+  datanode_data_dirs:
+    default: "[DISK]/stackable/data/data/datanode"
+    2hdd-1ssd: "[DISK]/stackable/data/hdd/datanode,[DISK]/stackable/data/hdd-1/datanode,[SSD]/stackable/data/ssd/datanode"
 
 tasks:
   - id: setup
@@ -70,6 +73,39 @@ tasks:
           if grep -q ipc.client.connect.max.retries.on.timeouts <<<"$core_site"; then
             echo "the journalnodes' core-site.xml has the override declared for the other roles:" >&2
             echo "$core_site" >&2
+            exit 1
+          fi
+
+  # Every rolegroup ConfigMap's `.data` and StatefulSet's pod spec against snapshot/, so any change to
+  # what the operator renders fails here and the snapshot is updated with it: the config files, the
+  # container scripts, env, volumes and mounts. Only `image` is left out, which follows
+  # hadoop_version. Both sides go through `yq`, so formatting, key order and YAML comments do not
+  # count. `$NAMESPACE`, `$DATANODE_DATA_DIR` and `$LISTENER_CLASS` stand for the values that depend
+  # on the run, and the datanodes' data volumes have a snapshot per datanode_pvcs.
+  - id: check-snapshots
+    needs: [install-hdfs]
+    timeout: 1m
+    steps:
+      - run: |
+          drifted=""
+          compare() {
+            local kind="$1" name="$2" snapshot="$3" query="$4"
+            if ! diff -u --label "${snapshot}" --label "${kind}/${name}" \
+              <(sed -e 's/\$NAMESPACE/{{ namespace }}/g' \
+                    -e 's|\$DATANODE_DATA_DIR|{{ consts.datanode_data_dirs[dimensions.datanode_pvcs] }}|g' \
+                    -e 's/\$LISTENER_CLASS/{{ dimensions.listener_class }}/g' \
+                    "${snapshot}" | yq --prettyPrint 'sort_keys(..) | ... comments = ""') \
+              <(kubectl get "${kind}" -n {{ namespace }} "${name}" -o yaml | yq --prettyPrint "${query} | sort_keys(..) | ... comments = \"\""); then
+              drifted="${drifted} ${kind}/${name}"
+            fi
+          }
+          {%- for role in consts.roles %}
+          compare configmap hdfs-{{ role.role }}-default snapshot/configmap-hdfs-{{ role.role }}-default.yaml '.data'
+          compare statefulset hdfs-{{ role.role }}-default snapshot/statefulset-hdfs-{{ role.role }}-default{% if role.role == "datanode" %}.{{ dimensions.datanode_pvcs }}{% endif %}.yaml \
+            '.spec.template.spec | del(.containers[].image, .initContainers[].image)'
+          {%- endfor %}
+          if [ -n "${drifted}" ]; then
+            echo "rendered resources drifted from snapshot/:${drifted}" >&2
             exit 1
           fi
 
