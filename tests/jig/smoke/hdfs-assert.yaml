@@ -2,7 +2,8 @@
     podOverrides, the ListenerClass, the PVCs) and what nothing else in the case would notice being
     wrong (selector, labels, serviceName, podManagementPolicy, resources, affinity, grace period,
     service account, fsGroup, enableServiceLinks, each probe's port). The rest of the pod spec, the
-    container scripts, env, volumes and mounts, is held to snapshot/ by `check-snapshots`. -#}
+    container scripts, env, volumes and mounts, is not compared here or in `check-snapshots`: its
+    live form carries what the API server adds, which differs between clusters. -#}
 {%- set datanodes = dimensions.number_of_datanodes | int %}
 {%- for role in consts.roles %}
 ---
