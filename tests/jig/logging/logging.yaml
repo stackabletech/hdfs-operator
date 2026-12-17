@@ -1,7 +1,8 @@
 # Every HDFS container's log output, init containers included, reaches a Vector aggregator, per pod
 # and container, for automatic and custom log configuration. A custom-log event counts only from the
-# file the supplied ConfigMap names. The agent's `vector.yaml` is not compared: a wrong source or
-# endpoint stops events arriving, which `check-log-aggregation` sees.
+# file the supplied ConfigMap names. The agent's `vector.yaml` is not compared: the operator writes
+# the vendored `product_logging/vector.yaml` verbatim, so a snapshot would only duplicate it. Its VRL
+# is exercised by `vector-test.yaml` (`./test-vector.sh`); this case covers the wiring.
 dimensions:
   # Every version: the log files are written by the image's own log4j.
   - hadoop_version

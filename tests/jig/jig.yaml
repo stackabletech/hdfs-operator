@@ -49,7 +49,8 @@ presets:
       number_of_datanodes: "2"
       datanode_pvcs: 2hdd-1ssd
   # The deprecated ZooKeeper, which HDFS only uses for the failover lock. Smoke on everything else
-  # newest. Drop the preset and the value together once 3.9.5 leaves SDP.
+  # newest. Drop the preset, the value and the 3.9.5 in smoke's `chaos-monkey` `if:` together once
+  # 3.9.5 leaves SDP.
   zookeeper_deprecated:
     cases: [smoke]
     set:
