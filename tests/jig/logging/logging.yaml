@@ -1,7 +1,8 @@
 # Checks that the log output of every HDFS container, init containers included, reaches a Vector
 # aggregator in the expected shape, for automatic and custom log configuration. The aggregator's
 # Vector config filters events per pod and container, and the python check asserts every one of
-# those counters moved.
+# those counters moved. In the custom-log cluster the log4j filters also require the file the
+# supplied ConfigMaps name, so a process that kept the automatic configuration counts nothing.
 #
 # This is also the only HDFS case with a Vector agent, so it owns the sidecar assertions: the
 # `vector` container's env and resources in hdfs.yaml. The agent's `vector.yaml` is not compared:

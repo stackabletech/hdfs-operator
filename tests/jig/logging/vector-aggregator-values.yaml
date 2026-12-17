@@ -214,25 +214,29 @@ customConfig:
       inputs: [validEvents]
       condition: >-
         .pod == "test-hdfs-custom-log-namenode-default-0" &&
-        .container == "hdfs"
+        .container == "hdfs" &&
+        .file == "custom-hdfs.log4j.xml"
     filteredCustomLogConfigNameNode1:
       type: filter
       inputs: [validEvents]
       condition: >-
         .pod == "test-hdfs-custom-log-namenode-default-1" &&
-        .container == "hdfs"
+        .container == "hdfs" &&
+        .file == "custom-hdfs.log4j.xml"
     filteredCustomLogConfigNameNode0Zkfc:
       type: filter
       inputs: [validEvents]
       condition: >-
         .pod == "test-hdfs-custom-log-namenode-default-0" &&
-        .container == "zkfc"
+        .container == "zkfc" &&
+        .file == "custom-zkfc.log4j.xml"
     filteredCustomLogConfigNameNode1Zkfc:
       type: filter
       inputs: [validEvents]
       condition: >-
         .pod == "test-hdfs-custom-log-namenode-default-1" &&
-        .container == "zkfc"
+        .container == "zkfc" &&
+        .file == "custom-zkfc.log4j.xml"
     filteredCustomLogConfigNameNode0Containerdebug:
       type: filter
       inputs: [validEvents]
@@ -262,25 +266,29 @@ customConfig:
       inputs: [validEvents]
       condition: >-
         .pod == "test-hdfs-custom-log-namenode-default-0" &&
-        .container == "format-namenodes"
+        .container == "format-namenodes" &&
+        .file == "custom-format-namenodes.log4j.xml"
     filteredCustomLogConfigNameNode1FormatNamenodes:
       type: filter
       inputs: [validEvents]
       condition: >-
         .pod == "test-hdfs-custom-log-namenode-default-1" &&
-        .container == "format-namenodes"
+        .container == "format-namenodes" &&
+        .file == "custom-format-namenodes.log4j.xml"
     filteredCustomLogConfigNameNode0FormatZookeeper:
       type: filter
       inputs: [validEvents]
       condition: >-
         .pod == "test-hdfs-custom-log-namenode-default-0" &&
-        .container == "format-zookeeper"
+        .container == "format-zookeeper" &&
+        .file == "custom-format-zookeeper.log4j.xml"
     filteredCustomLogConfigDataNode0:
       type: filter
       inputs: [validEvents]
       condition: >-
         .pod == "test-hdfs-custom-log-datanode-default-0" &&
-        .container == "hdfs"
+        .container == "hdfs" &&
+        .file == "custom-hdfs.log4j.xml"
     filteredCustomLogConfigDataNode0Containerdebug:
       type: filter
       inputs: [validEvents]
@@ -298,13 +306,15 @@ customConfig:
       inputs: [validEvents]
       condition: >-
         .pod == "test-hdfs-custom-log-datanode-default-0" &&
-        .container == "wait-for-namenodes"
+        .container == "wait-for-namenodes" &&
+        .file == "custom-wait-for-namenodes.log4j.xml"
     filteredCustomLogConfigJournalNode0:
       type: filter
       inputs: [validEvents]
       condition: >-
         .pod == "test-hdfs-custom-log-journalnode-default-0" &&
-        .container == "hdfs"
+        .container == "hdfs" &&
+        .file == "custom-hdfs.log4j.xml"
     filteredCustomLogConfigJournalNode0Containerdebug:
       type: filter
       inputs: [validEvents]

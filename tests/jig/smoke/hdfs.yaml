@@ -66,6 +66,9 @@ spec:
       listenerClass: {{ dimensions.listener_class }}
       logging:
         enableVectorAgent: false
+      # Off for the whole role, as the usage guide shows it.
+      containerdebug:
+        enabled: false
 {%- if dimensions.datanode_pvcs == "2hdd-1ssd" %}
       resources:
         storage:
@@ -94,9 +97,17 @@ spec:
     config:
       logging:
         enableVectorAgent: false
+      # Off for the role, back on in the role group, which keeps the role's interval: the two fields
+      # merge one by one rather than the role group's block replacing the role's.
+      containerdebug:
+        enabled: false
+        interval: 10s
     roleGroups:
       default:
         replicas: 1
+        config:
+          containerdebug:
+            enabled: true
         envOverrides:
           COMMON_VAR: group-value
           GROUP_VAR: group-value

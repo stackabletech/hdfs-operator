@@ -80,15 +80,40 @@ tasks:
             exit 1
           fi
 
+  # The containerdebug config as hdfs.yaml layers it: the namenodes on the defaults, the datanodes off
+  # for the role, the journalnodes off for the role and back on in the role group at the role's 10s
+  # interval. A process and a file inside running containers, which no assertion can reach.
+  #
+  # The datanode is ready by then, and its start script would launch containerdebug before the
+  # datanode itself, so an absent process is not one that has not started yet.
   - id: check-containerdebug
     needs: [install-hdfs]
     timeout: 2m
     steps:
-      # A file inside a running container, which no assertion can reach.
       - check: |
-          kubectl exec -n {{ namespace }} --container namenode hdfs-namenode-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
-          kubectl exec -n {{ namespace }} --container datanode hdfs-datanode-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
-          kubectl exec -n {{ namespace }} --container journalnode hdfs-journalnode-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
+          running() { kubectl exec -n {{ namespace }} --container "$2" "$1" -- bash -c 'readlink /proc/[0-9]*/exe 2>/dev/null' | grep -q containerdebug; }
+          state() { kubectl exec -n {{ namespace }} --container "$2" "$1" -- cat /stackable/log/containerdebug-state.json; }
+          running hdfs-namenode-default-0 namenode
+          state hdfs-namenode-default-0 namenode | jq --exit-status '"valid JSON"'
+          running hdfs-journalnode-default-0 journalnode
+          state hdfs-journalnode-default-0 journalnode | jq --exit-status '"valid JSON"'
+          if running hdfs-datanode-default-0 datanode; then
+            echo "containerdebug runs in the datanode, which turns it off"
+            exit 1
+          fi
+          if kubectl exec -n {{ namespace }} --container datanode hdfs-datanode-default-0 -- test -e /stackable/log/containerdebug-state.json; then
+            echo "the datanode has a containerdebug state file, though containerdebug is off"
+            exit 1
+          fi
+      # Rewritten on every run, so a 10s interval changes it within 25s, where the default of 30m
+      # would leave it alone.
+      - check: |
+          mtime() { kubectl exec -n {{ namespace }} --container journalnode hdfs-journalnode-default-0 -- stat -c %Y /stackable/log/containerdebug-state.json; }
+          before=$(mtime)
+          sleep 25
+          after=$(mtime)
+          echo "state file written at ${before}, then at ${after}"
+          [ "${after}" != "${before}" ]
 
   - id: check-native
     needs: [install-hdfs]

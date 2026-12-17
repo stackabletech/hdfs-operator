@@ -1,5 +1,6 @@
 # Custom log configuration for the custom-log rolegroups, one ConfigMap per container. Each writes
-# log4j XML to a file that the Vector agent tails.
+# log4j XML to `custom-<container>.log4j.xml`, a name the automatic configuration never uses, so an
+# event the aggregator counts from that file can only have come from the supplied ConfigMap.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,7 +9,7 @@ data:
   hdfs.log4j.properties: |
     log4j.rootLogger=INFO, FILE
     log4j.appender.FILE=org.apache.log4j.FileAppender
-    log4j.appender.FILE.File=/stackable/log/hdfs/hdfs.log4j.xml
+    log4j.appender.FILE.File=/stackable/log/hdfs/custom-hdfs.log4j.xml
     log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
 ---
 apiVersion: v1
@@ -19,7 +20,7 @@ data:
   zkfc.log4j.properties: |
     log4j.rootLogger=INFO, FILE
     log4j.appender.FILE=org.apache.log4j.FileAppender
-    log4j.appender.FILE.File=/stackable/log/zkfc/zkfc.log4j.xml
+    log4j.appender.FILE.File=/stackable/log/zkfc/custom-zkfc.log4j.xml
     log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
 ---
 apiVersion: v1
@@ -30,7 +31,7 @@ data:
   format-namenodes.log4j.properties: |
     log4j.rootLogger=INFO, FILE
     log4j.appender.FILE=org.apache.log4j.FileAppender
-    log4j.appender.FILE.File=/stackable/log/format-namenodes/format-namenodes.log4j.xml
+    log4j.appender.FILE.File=/stackable/log/format-namenodes/custom-format-namenodes.log4j.xml
     log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
 ---
 apiVersion: v1
@@ -41,7 +42,7 @@ data:
   format-zookeeper.log4j.properties: |
     log4j.rootLogger=INFO, FILE
     log4j.appender.FILE=org.apache.log4j.FileAppender
-    log4j.appender.FILE.File=/stackable/log/format-zookeeper/format-zookeeper.log4j.xml
+    log4j.appender.FILE.File=/stackable/log/format-zookeeper/custom-format-zookeeper.log4j.xml
     log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
 ---
 apiVersion: v1
@@ -54,7 +55,7 @@ data:
     # ready then nothing is logged at the INFO level.
     log4j.rootLogger=DEBUG, FILE
     log4j.appender.FILE=org.apache.log4j.FileAppender
-    log4j.appender.FILE.File=/stackable/log/wait-for-namenodes/wait-for-namenodes.log4j.xml
+    log4j.appender.FILE.File=/stackable/log/wait-for-namenodes/custom-wait-for-namenodes.log4j.xml
     log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
 ---
 # The operator reads the aggregator address from here.
