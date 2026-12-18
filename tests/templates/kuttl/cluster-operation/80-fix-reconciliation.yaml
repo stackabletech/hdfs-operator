@@ -1,0 +1,15 @@
+---
+# A merge patch with a null value removes the authorization again.
+apiVersion: kuttl.dev/v1beta1
+kind: TestStep
+metadata:
+  name: fix-reconciliation
+commands:
+  - script: |
+      kubectl -n "$NAMESPACE" patch hdfsclusters.hdfs.stackable.tech hdfs --type=merge --patch '
+        {
+          "spec": {
+            "clusterConfig": {"authorization": null},
+            "clusterOperation": {"stopped": false, "reconciliationPaused": false}
+          }
+        }'

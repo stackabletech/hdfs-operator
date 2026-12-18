@@ -1,0 +1,28 @@
+---
+# The status must show that the spec is applied once it can be reconciled again.
+apiVersion: kuttl.dev/v1beta1
+kind: TestAssert
+metadata:
+  name: fix-reconciliation
+timeout: 600
+resourceRefs:
+  - apiVersion: hdfs.stackable.tech/v1alpha1
+    kind: HdfsCluster
+    name: hdfs
+    ref: hdfs
+assertAll:
+  - celExpr: hdfs.status.observedGeneration == hdfs.metadata.generation
+  - celExpr: hdfs.status.reconciledByOperatorVersion != ""
+---
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: hdfs
+status:
+  conditions:
+    - type: Available
+      status: "True"
+    - type: ReconciliationPaused
+      status: "False"
+    - type: Stopped
+      status: "False"
