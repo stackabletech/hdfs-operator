@@ -1,7 +1,8 @@
 # Walks the cluster through running -> stopped -> paused -> running, checking the CR's conditions
 # and the StatefulSets, then deletes every object the operator applied and requires each back. A
 # file written before the stop has to read back after the restart and after the sweep, each time
-# with HA formed again and the datanode in service.
+# with HA formed again and the datanode in service. At the end, a reconciliation is made to fail
+# and to recover.
 dimensions:
   # Newest only: it tests operator behaviour, which does not vary by version.
   - hadoop_version: last
@@ -142,5 +143,54 @@ tasks:
       - delete: {apiVersion: apps/v1, kind: StatefulSet, metadata: *owned}
         recreated: 30s
       - manifests: running-assert.yaml
+      - *check-cluster
+      - *read-file
+
+  # An OPA discovery ConfigMap which does not exist lets every reconciliation fail in the dereference
+  # step. The Pods keep running, because nothing is applied.
+  #
+  # The pause is only there to give the failed reconciliation a status change to assert on.
+  - id: fail-reconciliation
+    needs: [delete-owned-resources]
+    timeout: 5m
+    vars:
+      applied_generation:
+        apiVersion: hdfs.stackable.tech/v1alpha1
+        kind: HdfsCluster
+        name: hdfs
+        field: status.observedGeneration
+    steps:
+      - patch:
+          apiVersion: hdfs.stackable.tech/v1alpha1
+          kind: HdfsCluster
+          metadata:
+            name: hdfs
+          spec:
+            clusterConfig:
+              authorization:
+                opa:
+                  configMapName: missing-opa-config-map
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: true
+      - manifests: failed-assert.yaml
+
+  - id: fix-reconciliation
+    needs: [fail-reconciliation]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: hdfs.stackable.tech/v1alpha1
+          kind: HdfsCluster
+          metadata:
+            name: hdfs
+          spec:
+            clusterConfig:
+              # null removes the authorization again.
+              authorization: null
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: false
+      - manifests: reconciled-assert.yaml
       - *check-cluster
       - *read-file

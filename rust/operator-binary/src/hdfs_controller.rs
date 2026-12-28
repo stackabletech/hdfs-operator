@@ -17,9 +17,10 @@ use strum::{EnumDiscriminants, IntoEnumIterator, IntoStaticStr};
 
 use crate::{
     controller::{
-        apply::{self, Applier},
+        ValidatedCluster,
+        apply::{self, AppliedResources, Applier},
         build::{self},
-        update_status::{self, update_status},
+        update_status::{self, update_status, update_status_after_error},
     },
     crd::{HdfsNodeRole, v1alpha1},
     event::{build_invalid_replica_message, publish_warning_event},
@@ -84,57 +85,74 @@ pub async fn reconcile_hdfs(
         return Ok(Action::await_change());
     }
 
-    let hdfs = hdfs
-        .0
-        .as_ref()
-        .map_err(error_boundary::InvalidObject::clone)
-        .context(InvalidHdfsClusterSnafu)?;
     let client = &ctx.client;
 
-    let dereferenced = crate::controller::dereference::dereference(client, hdfs)
-        .await
-        .context(DereferenceSnafu)?;
+    // The steps which can fail are run in a block, so that `?` leaves only the block and the
+    // status is still updated afterwards.
+    let result: HdfsOperatorResult<(&v1alpha1::HdfsCluster, ValidatedCluster, AppliedResources)> =
+        async {
+            let hdfs = hdfs
+                .0
+                .as_ref()
+                .map_err(error_boundary::InvalidObject::clone)
+                .context(InvalidHdfsClusterSnafu)?;
 
-    let validated_cluster = crate::controller::validate::validate_cluster(
-        hdfs,
-        &ctx.operator_environment.image_repository,
-        dereferenced,
-    )
-    .context(ValidateSnafu)?;
+            let dereferenced = crate::controller::dereference::dereference(client, hdfs)
+                .await
+                .context(DereferenceSnafu)?;
 
-    // Build every Kubernetes resource up front. This step needs no client: all external
-    // references are already dereferenced and validated. The ServiceAccount name is
-    // deterministic on the built RBAC object, so the build does not depend on the applied one.
-    let resources = build::build(&validated_cluster, &client.kubernetes_cluster_info)
-        .context(BuildResourcesSnafu)?;
-
-    // Warn about invalid replica counts. This is validation feedback and independent of the
-    // resource application below.
-    // Every role is checked, including one that is absent from the spec entirely: a cluster
-    // without journalnodes is exactly the case the warning is for.
-    for role in HdfsNodeRole::iter() {
-        if let Some(message) = build_invalid_replica_message(&validated_cluster, &role) {
-            publish_warning_event(
-                &ctx,
-                &hdfs.object_ref(&()),
-                "Reconcile".to_owned(),
-                "Invalid replicas".to_owned(),
-                message,
+            let validated_cluster = crate::controller::validate::validate_cluster(
+                hdfs,
+                &ctx.operator_environment.image_repository,
+                dereferenced,
             )
-            .await
-            .context(FailedToCreateClusterEventSnafu)?;
-        }
-    }
+            .context(ValidateSnafu)?;
 
-    let applied = Applier::new(
-        client,
-        &validated_cluster,
-        ClusterResourceApplyStrategy::from(&hdfs.spec.cluster_operation),
-        &hdfs.spec.object_overrides,
-    )
-    .apply(resources, validated_cluster.status.upgrade_state)
-    .await
-    .context(ApplyResourcesSnafu)?;
+            // Build every Kubernetes resource up front. This step needs no client: all external
+            // references are already dereferenced and validated. The ServiceAccount name is
+            // deterministic on the built RBAC object, so the build does not depend on the applied one.
+            let resources = build::build(&validated_cluster, &client.kubernetes_cluster_info)
+                .context(BuildResourcesSnafu)?;
+
+            // Warn about invalid replica counts. This is validation feedback and independent of the
+            // resource application below.
+            // Every role is checked, including one that is absent from the spec entirely: a cluster
+            // without journalnodes is exactly the case the warning is for.
+            for role in HdfsNodeRole::iter() {
+                if let Some(message) = build_invalid_replica_message(&validated_cluster, &role) {
+                    publish_warning_event(
+                        &ctx,
+                        &hdfs.object_ref(&()),
+                        "Reconcile".to_owned(),
+                        "Invalid replicas".to_owned(),
+                        message,
+                    )
+                    .await
+                    .context(FailedToCreateClusterEventSnafu)?;
+                }
+            }
+
+            let applied = Applier::new(
+                client,
+                &validated_cluster,
+                ClusterResourceApplyStrategy::from(&hdfs.spec.cluster_operation),
+                &hdfs.spec.object_overrides,
+            )
+            .apply(resources, validated_cluster.status.upgrade_state)
+            .await
+            .context(ApplyResourcesSnafu)?;
+
+            Ok((hdfs, validated_cluster, applied))
+        }
+        .await;
+
+    let (hdfs, validated_cluster, applied) = match result {
+        Ok(reconciled) => reconciled,
+        Err(error) => {
+            update_status_after_error(client, &hdfs).await;
+            return Err(error);
+        }
+    };
 
     update_status(client, hdfs, &validated_cluster, &applied)
         .await
