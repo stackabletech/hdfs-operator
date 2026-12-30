@@ -42,6 +42,12 @@ When Kerberos is enabled, the web UIs and all other HTTP endpoints of the nameno
 The only exception is the Prometheus metrics endpoint `/prom`, see xref:usage-guide/monitoring.adoc[].
 On a Kerberos-enabled cluster, SPNEGO works both with the pod FQDNs and with the listener addresses that the xref:reference/discovery.adoc[discovery ConfigMap] publishes.
 
+WARNING: With a ListenerClass of type `NodePort` (such as `external-unstable`), the listener addresses of the namenodes and datanodes are addresses of the Kubernetes nodes.
+For SPNEGO to work with them, the keytabs of these Pods contain principals named after the node address, for example `HTTP/<node IP>@<REALM>`.
+With these keys it can impersonate the HTTP endpoints of the HDFS Pods on that node and authenticate to them as any user.
+If this is not acceptable, use a ListenerClass whose addresses are not shared between Pods (for example of type `LoadBalancer`) or a separate Kerberos realm for each group of Namespaces that do not trust each other.
+See xref:secret-operator:secretclass.adoc#kerberos-shared-principals[Principals shared between Namespaces] for details.
+
 Use `stackablectl stacklet list` to get the endpoints where the HDFS namenodes are reachable (note that the namenode is now using https).
 On a Kerberos-enabled cluster, a request without a Kerberos ticket is rejected with HTTP status `401`:
 
